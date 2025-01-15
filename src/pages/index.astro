@@ -1,7 +1,16 @@
 ---
-import Layout from '../layouts/home.astro';
+import Layout from '@/layouts/home.astro'
+import { MarkdownSource } from '@/lib/prisma'
+import { readPresetSource } from '@/lib/prisma/pages'
+import { marked } from 'marked'
+
+const env = Astro.locals.runtime.env
+const presetSource = await readPresetSource(env, [MarkdownSource.Home])
+const markup = presetSource.map(i => marked(i.content ?? ''))
 ---
 
 <Layout>
-  <h1>Index</h1>
+  {
+    markup.map(i => <Fragment set:html={i} />)
+  }
 </Layout>
