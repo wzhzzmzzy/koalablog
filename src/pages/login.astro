@@ -72,7 +72,7 @@ class LoginForm extends HTMLElement {
     e.preventDefault()
 
     const { error } = await actions.form.login({
-      adminKey: this.adminKeyInput?.value || '',
+      key: this.adminKeyInput?.value || '',
     })
 
     if (error) {
