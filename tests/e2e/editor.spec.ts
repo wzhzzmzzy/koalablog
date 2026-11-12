@@ -773,17 +773,21 @@ test('temporary image markup blocks Save even without an upload queue item', asy
   expect(saveRequests).toBe(0)
 })
 
-test('pasting an image inserts Markdown at the Source selection', async ({ page }) => {
+test('pasting images with the same filename inserts distinct OSS URLs at the Source selection', async ({ page }) => {
   await page.goto('/dashboard/edit?path=/phase-two')
   await page.waitForLoadState('networkidle')
 
   const source = page.getByRole('textbox', { name: 'File Source for /phase-two' })
   await source.fill('before')
   await source.press('End')
-  await dispatchImageTransfer(source, 'paste', 'pasted.png')
+  await dispatchImageTransfer(source, 'paste', 'image.png')
+  await dispatchImageTransfer(source, 'paste', 'image.png')
 
-  await expect.poll(async () => (await editorText(source)).match(/!\[\]\(\/api\/oss\/[^)]+\)/g)?.length ?? 0).toBe(1)
-  expect(await editorText(source)).toMatch(/^before!\[\]\(\/api\/oss\//)
+  await expect.poll(async () => (await editorText(source)).match(/!\[\]\(\/api\/oss\/[^)]+\)/g)?.length ?? 0).toBe(2)
+  const text = await editorText(source)
+  expect(text).toMatch(/^before!\[\]\(\/api\/oss\//)
+  const [firstImage, secondImage] = text.match(/!\[\]\(\/api\/oss\/[^)]+\)/g) ?? []
+  expect(secondImage).not.toBe(firstImage)
   await expect(source).toBeFocused()
 })
 

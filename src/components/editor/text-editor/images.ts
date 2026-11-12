@@ -11,6 +11,12 @@ export type ImageUploadProgress =
   | { phase: 'preparing' }
   | { phase: 'uploading', loaded: number, total: number }
 
+export type ImageUploadHandler = (
+  file: File,
+  uploadId: string,
+  onProgress: (progress: ImageUploadProgress) => void,
+) => Promise<{ url: string }>
+
 export interface ImageUploadStatus {
   id: string
   fileName: string

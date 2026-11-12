@@ -18,7 +18,7 @@
   import type { TextEditorDiagnosticUpdate } from './text-editor/diagnostics';
   import type { FileReferenceCandidate } from './text-editor/file-reference-completion';
   import type { TagCompletionCandidate } from './text-editor/tag-completion';
-  import type { ImageUploadProgress, ImageUploadStatus } from './text-editor/images';
+  import type { ImageUploadHandler, ImageUploadStatus } from './text-editor/images';
   import CodeMirrorAdapter from './text-editor/codemirror-adapter.svelte';
 
   interface Props {
@@ -31,7 +31,7 @@
     referenceCandidates: readonly FileReferenceCandidate[];
     tagCandidates: readonly TagCompletionCandidate[];
     onChange: (value: string) => void;
-    uploadImage: (file: File, onProgress: (progress: ImageUploadProgress) => void) => Promise<{ url: string }>;
+    uploadImage: ImageUploadHandler;
     onUnresolvedImageUploadsChange: (hasUnresolved: boolean) => void;
   }
 
