@@ -14,7 +14,7 @@
   import { markdownCompletion } from './markdown-completion';
   import type { TagCompletionCandidate } from './tag-completion';
   import { createImageHistoryController, type ImageSettlementOutcome } from './image-history';
-  import { imagesFromClipboard, imagesFromDrop, prepareImageBatch, type ImageUploadProgress, type ImageUploadStatus, type PendingImage } from './images';
+  import { imagesFromClipboard, imagesFromDrop, prepareImageBatch, type ImageUploadHandler, type ImageUploadProgress, type ImageUploadStatus, type PendingImage } from './images';
   import { isCurrentTextEditorLanguageRequest, planTextEditorLanguageRequest } from './language-state';
   import { markdownLanguageExtension, textEditorExtensions } from './markdown-language';
   import { reconcileEditorInput } from './state-registry';
@@ -30,7 +30,7 @@
     referenceCandidates: readonly FileReferenceCandidate[];
     tagCandidates: readonly TagCompletionCandidate[];
     onChange: (value: string) => void;
-    uploadImage: (file: File, onProgress: (progress: ImageUploadProgress) => void) => Promise<{ url: string }>;
+    uploadImage: ImageUploadHandler;
     onImageUploadsChange: (uploads: ImageUploadStatus[]) => void;
   }
 
@@ -332,7 +332,7 @@
       state: 'preparing',
     });
     try {
-      const { url } = await uploadImage(pending.file, (progress) => {
+      const { url } = await uploadImage(pending.file, pending.id, (progress) => {
         setUploadStatus(targetFileId, pending, progressStatus(pending, progress));
       });
       const result = { type: 'success', url } as const;

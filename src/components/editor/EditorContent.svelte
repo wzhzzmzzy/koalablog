@@ -11,7 +11,7 @@
   import type { TextEditorDiagnosticUpdate } from './text-editor/diagnostics';
   import type { FileReferenceCandidate } from './text-editor/file-reference-completion';
   import type { TagCompletionCandidate } from './text-editor/tag-completion';
-  import type { ImageUploadProgress } from './text-editor/images';
+  import type { ImageUploadHandler } from './text-editor/images';
   import FileReferencePeek, { type FileReferencePeekTarget } from './FileReferencePeek.svelte';
   import SvelteIcon from './SvelteIcon.svelte';
   import SveltePreview from './svelte/SveltePreview.svelte';
@@ -47,7 +47,7 @@
     onMarkdownSplitRatio: (ratio: number, contentWidth: number) => void;
     onOpenReference: (file: FileRecord) => void;
     onChange: (value: string) => void;
-    uploadImage: (file: File, onProgress: (progress: ImageUploadProgress) => void) => Promise<{ url: string }>;
+    uploadImage: ImageUploadHandler;
     onUnresolvedImageUploadsChange: (hasUnresolved: boolean) => void;
   }
 

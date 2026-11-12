@@ -239,9 +239,9 @@
     }
   }
 
-  async function uploadImage(file: File, onProgress: (progress: ImageUploadProgress) => void) {
+  async function uploadImage(file: File, uploadId: string, onProgress: (progress: ImageUploadProgress) => void) {
     try {
-      const result = await uploadEditorImage(file, onProgress)
+      const result = await uploadEditorImage(file, uploadId, onProgress)
       notify('success', 'Uploaded Successfully', 3000)
       return result
     }
