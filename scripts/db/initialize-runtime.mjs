@@ -5,10 +5,11 @@ import { createServer } from 'vite'
 
 const { values } = parseArgs({
   options: {
-    sqlite: { type: 'boolean' },
-    d1: { type: 'boolean' },
-    config: { type: 'string' },
-    remote: { type: 'boolean' },
+    'sqlite': { type: 'boolean' },
+    'd1': { type: 'boolean' },
+    'config': { type: 'string' },
+    'remote': { type: 'boolean' },
+    'rotate-site-id': { type: 'boolean' },
   },
 })
 if (Boolean(values.sqlite) === Boolean(values.d1))
@@ -43,7 +44,7 @@ try {
     },
   })
   const { initializeExistingInstallation } = await server.ssrLoadModule('/src/db/installation.ts')
-  await initializeExistingInstallation(values.d1 ? { ...platform.env, CF_PAGES: 1, DATA_SOURCE: 'd1' } : {})
+  await initializeExistingInstallation(values.d1 ? { ...platform.env, CF_PAGES: 1, DATA_SOURCE: 'd1' } : {}, undefined, values['rotate-site-id'])
   process.stdout.write('Existing installation initialization complete. No application deployment was performed.\n')
 }
 finally {

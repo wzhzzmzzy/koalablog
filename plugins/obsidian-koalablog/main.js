@@ -1,0 +1,322 @@
+const { Notice, Plugin, PluginSettingTab, Setting } = require('obsidian')
+const { NOTE, RemoteNote } = require('./note.cjs')
+const { createTransport, DEFAULT_PROXY_URL } = require('./transport.cjs')
+const { TREE, FileTree } = require('./tree.cjs')
+
+const defaults = {
+  siteUrl: '',
+  siteId: '',
+  proxyUrl: DEFAULT_PROXY_URL,
+  proxyUsername: '',
+  tokenSecret: '',
+  proxySecret: '',
+}
+
+function responseError(status) {
+  if (status === 401 || status === 403)
+    return new Error('站点凭据无效或没有站主权限。')
+  if (status === 404)
+    return new Error('远端文件或接口不存在。')
+  return new Error(`站点返回 HTTP ${status}`)
+}
+
+class BlogSettings extends PluginSettingTab {
+  constructor(plugin) {
+    super(plugin.app, plugin)
+    this.plugin = plugin
+  }
+
+  display() {
+    const root = this.containerEl
+    root.empty()
+    const values = { ...this.plugin.config }
+    const field = (key, title, description, placeholder = '') => {
+      const setting = new Setting(root).setName(title)
+      if (description)
+        setting.setDesc(description)
+      setting.addText(input =>
+        input
+          .setValue(values[key])
+          .setPlaceholder(placeholder)
+          .onChange((value) => {
+            values[key] = value.trim()
+          }),
+      )
+    }
+    field('siteUrl', '博客地址', '填写站点的 HTTPS 根地址。', 'https://blog.example.com')
+    field('tokenSecret', '站主令牌的密钥名称', '先在 Obsidian 设置的密钥库中添加设备令牌，在这里填它的名称。')
+    field('proxyUrl', '代理地址', '支持 HTTP、HTTPS 和 SOCKS5。', DEFAULT_PROXY_URL)
+    field('proxyUsername', '代理用户名', '需要认证时填写。')
+    field('proxySecret', '代理密码的密钥名称', '需要密码时填写其在密钥库中的名称。')
+    new Setting(root).addButton(button =>
+      button
+        .setButtonText('测试并保存连接')
+        .setCta()
+        .onClick(async () => {
+          button.setDisabled(true)
+          try {
+            await this.plugin.configure(values)
+            void new Notice('站主连接已验证。')
+          }
+          catch (error) {
+            void new Notice(error.message)
+          }
+          finally {
+            button.setDisabled(false)
+          }
+        }),
+    )
+  }
+}
+
+module.exports = class Koalablog extends Plugin {
+  async onload() {
+    this.config = { ...defaults, ...(await this.loadData()) }
+    this.drafts = new Map()
+    this.creates = new Map()
+    this.opening = new Map()
+    this.registerView(TREE, leaf => new FileTree(leaf, this))
+    this.registerView(NOTE, leaf => new RemoteNote(leaf, this))
+    this.registerEvent(
+      this.app.workspace.on('editor-change', (_editor, info) => {
+        if (info instanceof RemoteNote && info.draft)
+          info.capture()
+      }),
+    )
+    this.addSettingTab(new BlogSettings(this))
+    this.addRibbonIcon('cloud', '打开影子博客', () => this.showTree())
+    this.addCommand({ id: 'open-tree', name: '打开影子博客目录', callback: () => this.showTree() })
+  }
+
+  async connect(config) {
+    if (!config.siteUrl || !config.tokenSecret)
+      throw new Error('请先在 Koalablog 插件设置中连接站点。')
+    const secrets = this.app.secretStorage
+    const token = secrets?.getSecret(config.tokenSecret)
+    const proxyPassword = config.proxySecret && secrets?.getSecret(config.proxySecret)
+    if (!token || (config.proxySecret && !proxyPassword))
+      throw new Error('找不到指定的密钥，请检查 Obsidian 密钥库。')
+    const client = createTransport({ ...config, token, proxyPassword })
+    try {
+      const { status, data } = await client.request('/api/v1/admin/site')
+      if (status !== 200)
+        throw responseError(status)
+      if (
+        data?.protocolVersion !== 1
+        || !data.siteId
+        || !data.capabilities?.includes('files')
+        || !data.capabilities.includes('site-bound-writes')
+      ) {
+        throw new Error('站点尚未支持影子博客文件接口。')
+      }
+      if (config.siteId && data.siteId !== config.siteId)
+        throw new Error('站点标识已改变，请重新核对连接设置。')
+      return Object.assign(client, { siteId: data.siteId })
+    }
+    catch (error) {
+      await client.close()
+      throw error
+    }
+  }
+
+  connection() {
+    if (!this.client) {
+      const pending = this.connect(this.config)
+      this.client = pending
+      pending.catch(() => {
+        if (this.client === pending)
+          this.client = null
+      })
+    }
+    return this.client
+  }
+
+  async configure(values) {
+    const config = { ...values }
+    config.siteId = ''
+    const client = await this.connect(config)
+    const switching = this.config.siteId !== client.siteId || config.tokenSecret !== this.config.tokenSecret
+    try {
+      if (
+        switching
+        && ([...this.creates.values()].includes('sending')
+          || [...this.drafts.values()].some(d => d.dirty || d.pending || d.busy || d.conflict))
+      ) {
+        throw new Error('当前站点仍有编辑稿或待确认提交，请先保存或对账。')
+      }
+      config.siteId = client.siteId
+      await this.saveData(config)
+    }
+    catch (error) {
+      await client.close()
+      throw error
+    }
+    const old = this.client
+    this.config = config
+    this.client = Promise.resolve(client)
+    if (old)
+      void old.then(c => c.close()).catch(() => {})
+    if (switching) {
+      for (const leaf of this.app.workspace.getLeavesOfType(NOTE)) leaf.detach()
+      this.drafts.clear()
+      this.creates.clear()
+    }
+    await this.refreshTree()
+  }
+
+  async requestFor(siteId, route, options) {
+    const client = await this.connection()
+    if (client.siteId !== siteId)
+      throw new Error('当前站点已切换，请重新打开目录。')
+    const path = route.replace(/^\/api\/sync\/attachments\//, '/api/v1/admin/attachments/')
+    const result = await client.request(path, { ...options, siteId })
+    if (result.status === 409 && result.data?.error === 'site_mismatch')
+      throw Object.assign(new Error('站点标识已改变，请重新测试并保存连接。'), { code: 'SITE_MISMATCH' })
+    return result
+  }
+
+  async readFile(siteId, id) {
+    const { status, data } = await this.requestFor(siteId, `/api/v1/admin/files/${id}`)
+    if (status !== 200)
+      throw responseError(status)
+    return data.file
+  }
+
+  async showTree() {
+    let leaf = this.app.workspace.getLeavesOfType(TREE)[0]
+    if (!leaf) {
+      leaf = this.app.workspace.getLeftLeaf(false)
+      if (!leaf)
+        return
+      await leaf.setViewState({ type: TREE })
+    }
+    await this.app.workspace.revealLeaf(leaf)
+  }
+
+  refreshTree() {
+    return Promise.all(this.app.workspace.getLeavesOfType(TREE).map(leaf => leaf.view.refresh?.()))
+  }
+
+  findNote(key) {
+    return this.app.workspace.getLeavesOfType(NOTE).find((leaf) => {
+      const { state } = leaf.getViewState()
+      return `${state?.siteId}/${state?.remoteId}` === key
+    })
+  }
+
+  async openFile(siteId, id) {
+    const key = `${siteId}/${id}`
+    if (this.opening.has(key))
+      return this.opening.get(key)
+    const open = async () => {
+      const existing = this.findNote(key)
+      const leaf = existing || this.app.workspace.getLeaf('tab')
+      if (!existing)
+        await leaf.setViewState({ type: NOTE, active: true, state: { siteId, remoteId: id } })
+      await this.app.workspace.revealLeaf(leaf)
+      this.app.workspace.setActiveLeaf(leaf, { focus: true })
+      leaf.view.editor?.focus()
+      return leaf
+    }
+    this.opening.set(key, open())
+    try {
+      return await this.opening.get(key)
+    }
+    finally {
+      this.opening.delete(key)
+    }
+  }
+
+  async createFile(siteId, path) {
+    const key = `${siteId}:${path}`
+    const route = '/api/v1/admin/files'
+    const state = this.creates.get(key)
+    if (state === 'sending')
+      throw new Error('同一路径正在提交。')
+    if (state === 'unknown') {
+      const { status } = await this.requestFor(siteId, `${route}?${new URLSearchParams({ path })}`)
+      if (status === 200) {
+        this.creates.delete(key)
+        await this.refreshTree()
+        throw new Error('原路径已有文章。请从目录打开核对。')
+      }
+      if (status === 404) {
+        this.creates.delete(key)
+        throw new Error('原路径当前没有文章。如果仍要新建，请再次确认。')
+      }
+      throw responseError(status)
+    }
+
+    this.creates.set(key, 'sending')
+    try {
+      const { status, data } = await this.requestFor(siteId, route, {
+        method: 'POST',
+        json: { renderer: 'markdown', content: '', path },
+      })
+      if (status === 200 && data?.file?.id) {
+        await this.refreshTree()
+        return this.openFile(siteId, data.file.id)
+      }
+      if (status >= 500 || [408, 429].includes(status) || status === 200) {
+        this.creates.set(key, 'unknown')
+        throw new Error('新建结果待确认。再次确认会先检查原路径。')
+      }
+      if (status === 409)
+        throw new Error('目标路径已占用，请刷新目录核对。')
+      throw responseError(status)
+    }
+    catch (error) {
+      if (['CONNECTION_FAILED', 'TIMEOUT', 'ABORTED', 'INVALID_RESPONSE', 'UNSAFE_REDIRECT'].includes(error.code))
+        this.creates.set(key, 'unknown')
+      throw error
+    }
+    finally {
+      if (this.creates.get(key) === 'sending')
+        this.creates.delete(key)
+    }
+  }
+
+  async renameFile(siteId, entry, path) {
+    if (entry.path === path)
+      return
+    const view = this.findNote(`${siteId}/${entry.id}`)?.view
+    if (view?.draft) {
+      if (view.draft.file.revision !== entry.revision) {
+        await this.refreshTree()
+        throw new Error('文件已更新，请核对路径后重试。')
+      }
+      if (!(await view.submit(path)))
+        throw new Error(view.message || '路径未提交，请核对当前编辑状态。')
+      return
+    }
+    const { status, data } = await this.requestFor(siteId, `/api/v1/admin/files/${entry.id}`, {
+      method: 'PATCH',
+      json: { path, baseRevision: entry.revision },
+    })
+    if (status === 200 && data?.file?.id === entry.id) {
+      const opened = this.findNote(`${siteId}/${entry.id}`)?.view
+      const draft = opened?.draft
+      if (draft?.file.revision === entry.revision && !draft.busy && !draft.pending) {
+        draft.file = { ...draft.file, ...data.file }
+        opened.refreshTitle()
+        opened.update()
+      }
+      await this.refreshTree()
+      return
+    }
+    if (status === 409 && data?.error === 'source_conflict') {
+      await this.refreshTree()
+      throw new Error('文件已更新，请核对路径后重试。')
+    }
+    if (status === 409 && data?.error === 'path_conflict')
+      throw new Error('目标路径已占用。')
+    throw responseError(status)
+  }
+
+  onunload() {
+    this.unloading = true
+    const client = this.client
+    if (client)
+      void client.then(connection => connection.close()).catch(() => {})
+  }
+}

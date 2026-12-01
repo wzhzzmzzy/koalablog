@@ -139,6 +139,21 @@ describe('rss endpoint', () => {
     expect(item.querySelectorAll('category').map(category => category.text)).toEqual(['tag-one', 'tag-two'])
   })
 
+  it('drops comment-derived title text and legacy categories from published entries', async () => {
+    vi.mocked(readAllPublic).mockResolvedValue([{
+      ...makeFileRecord({
+        source: MarkdownSource.Post,
+        content: '---\ntitle: "Public %%hidden title%%"\ntags: ["hidden", "keep"]\n---\n\n%% #hidden %%',
+        tags: '["hidden","keep"]',
+      }),
+      userId: 7,
+    }])
+    const body = await (await GET(context())).text()
+    expect(body).not.toContain('hidden')
+    expect(body).toContain('<category>keep</category>')
+    expect(body).toContain('<title>Public</title>')
+  })
+
   it('keeps item links and permalink GUIDs at the exact valid File Paths', async () => {
     const files = [
       { ...makeFileRecord({ path: '/post/article', content: 'Article body' }), userId: 7 },

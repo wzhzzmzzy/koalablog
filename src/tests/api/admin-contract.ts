@@ -1,0 +1,132 @@
+import type { APIRoute } from 'astro'
+import { eq } from 'drizzle-orm'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { connectDB, MarkdownSource } from '@/db'
+import { readActiveByIdForOwner, saveFile, updatePrivate } from '@/db/markdown'
+import { apiToken, markdown, user } from '@/db/schema'
+import { hashApiToken } from '@/lib/auth/api-token'
+import { createSession } from '@/lib/auth/session'
+import { putGlobalConfig } from '@/lib/kv'
+import { PUT as upload } from '@/pages/api/v1/admin/attachments/[...path]'
+import { GET as open, PATCH, PUT } from '@/pages/api/v1/admin/files/[id]'
+import { GET as list, POST } from '@/pages/api/v1/admin/files/index'
+import { GET as site } from '@/pages/api/v1/admin/site'
+
+export function adminContract(env: Env) {
+  const siteId = 'site-for-admin-contract'
+  function call(route: APIRoute, method = 'GET', opts: { token?: string | null, session?: string, site?: string | null, id?: number, query?: string, body?: unknown } = {}) {
+    const headers = new Headers()
+    if (opts.token !== null)
+      headers.set('Authorization', `Bearer ${opts.token ?? 'a'}`)
+    if (opts.site !== null)
+      headers.set('X-Koala-Site-Id', opts.site ?? siteId)
+    const request = new Request(`https://koala.test/api/v1/admin/files${opts.query ?? ''}`, {
+      method,
+      headers,
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    })
+    const ctx = {
+      request,
+      url: new URL(request.url),
+      params: { id: String(opts.id ?? 1), path: 'photo.png' },
+      locals: { runtime: { env } },
+      cookies: { get: () => opts.session && ({ value: opts.session }) },
+    } as unknown as Parameters<APIRoute>[0]
+    return Promise.resolve(route(ctx)).then(async (response) => {
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+      return { status: response.status, data: await response.json() as { file: { id: number, path: string }, entries: { path: string }[], nextCursor: string } }
+    })
+  }
+
+  beforeEach(async () => {
+    await putGlobalConfig(env, { _runtime: { ready: true, siteId } })
+    const db = connectDB(env)
+    for (const [id, role] of [[7, 'admin'], [8, 'member']] as const)
+      await db.insert(user).values({ id, username: role, role, passwordHash: '-', passwordSalt: '-' })
+    for (const [userId, token] of [[7, 'a'], [7, 'b'], [8, 'member']] as const)
+      await db.insert(apiToken).values({ userId, tokenHash: await hashApiToken(token) })
+    for (const [path, userId] of [['/旅行/北京', 7], ['/旅行/上海', 7], ['/home', 7], ['/only-member', 8]] as const)
+      await saveFile(env, { id: 0, userId, path, content: 'original', renderer: 'markdown', baseRevision: 0, private: false })
+  })
+
+  describe('owner file protocol', () => {
+    it('handshakes and pages immediate children without loading their bodies', async () => {
+      const first = await call(site)
+      expect(first).toMatchObject({ status: 200, data: { protocolVersion: 1, siteId: expect.any(String) } })
+      expect(await call(site, 'GET', { token: 'b' })).toEqual(first)
+      const page = await call(list, 'GET', { query: '?limit=1' })
+      expect(page.data.entries.map((f: { path: string }) => f.path)).toEqual(['/home'])
+      expect(page.data.entries[0]).not.toHaveProperty('content')
+      expect((await call(list, 'GET', { query: `?limit=1&cursor=${encodeURIComponent(page.data.nextCursor)}` })).data)
+        .toEqual({ entries: [{ kind: 'directory', path: '/旅行/' }], nextCursor: null })
+      expect((await call(list, 'GET', { query: '?prefix=/旅行/' })).data.entries).toHaveLength(2)
+      expect(await call(open)).toMatchObject({ status: 200, data: { file: { content: 'original', private: false } } })
+      expect((await call(open, 'GET', { id: 4 })).status).toBe(404)
+    })
+
+    it('only accepts a device token owned by the unique admin', async () => {
+      const session = await createSession(env, { userId: 7, role: 'admin' })
+      expect((await call(open, 'GET', { token: null, session })).status).toBe(401)
+      expect((await call(open, 'GET', { token: 'bad', session })).status).toBe(401)
+      expect((await call(PUT, 'PUT', { token: 'member', body: { content: 'forbidden', baseRevision: 1 } })).status).toBe(403)
+      await connectDB(env).delete(apiToken).where(eq(apiToken.tokenHash, await hashApiToken('a')))
+      expect((await call(open)).status).toBe(401)
+      await connectDB(env).update(user).set({ role: 'admin' }).where(eq(user.id, 8))
+      expect((await call(site, 'GET', { token: 'b' })).status).toBe(403)
+    })
+
+    it('rejects stale connections before touching a replacement site', async () => {
+      const body = { content: 'stale draft', baseRevision: 1 }
+      expect((await call(PUT, 'PUT', { body, site: null })).status).toBe(409)
+      await putGlobalConfig(env, { _runtime: { ready: true, siteId: 'replacement-site' } })
+      expect(await call(site)).toMatchObject({ status: 200, data: { siteId: 'replacement-site' } })
+      expect(await call(PUT, 'PUT', { body })).toMatchObject({ status: 409, data: { error: 'site_mismatch' } })
+      expect(await call(upload, 'PUT')).toMatchObject({ status: 409, data: { error: 'site_mismatch' } })
+      expect(await readActiveByIdForOwner(env, 1, 7)).toMatchObject({ content: 'original', revision: 1 })
+    })
+
+    it('rejects retries of a stale version after the webpage has saved again', async () => {
+      const body = { content: 'plugin save', baseRevision: 1 }
+      expect((await call(PUT, 'PUT', { body })).status).toBe(200)
+      expect(await updatePrivate(env, 1, true, 2)).toMatchObject({ status: 'saved' })
+      expect(await call(PUT, 'PUT', { body })).toMatchObject({
+        status: 409,
+        data: { error: 'source_conflict', file: { revision: 3, private: true } },
+      })
+    })
+
+    it('creates private files once and renames public files independently of unsaved content', async () => {
+      const opts = { body: { path: '/draft', renderer: 'svelte', content: '<h1>Hello</h1>' } }
+      const created = await call(POST, 'POST', opts)
+      expect(created).toMatchObject({ status: 200, data: { file: { private: true, renderer: 'svelte', revision: 1 } } })
+      expect((await call(POST, 'POST', opts)).status).toBe(409)
+      const atPath = await call(list, 'GET', { query: '?path=%2Fdraft' })
+      expect(atPath.data.file.id).toBe(created.data.file.id)
+      expect(atPath.data.file).not.toHaveProperty('content')
+      const rename = (body: unknown) => call(PATCH, 'PATCH', { body })
+      expect(await rename({ path: '/draft', baseRevision: 1 })).toMatchObject({ status: 409, data: { error: 'path_conflict' } })
+      expect((await call(open)).data.file.path).toBe('/旅行/北京')
+      expect((await rename({ path: '/moved', baseRevision: 1, content: 'draft' })).status).toBe(400)
+      expect(await rename({ path: '/moved', baseRevision: 1 })).toMatchObject({ status: 200, data: { file: { id: 1, path: '/moved', revision: 2, private: false } } })
+      expect(await readActiveByIdForOwner(env, 1, 7)).toMatchObject({ content: 'original', revision: 2 })
+      expect(await rename({ path: '/stale', baseRevision: 1 })).toMatchObject({ status: 409, data: { file: { path: '/moved' } } })
+    })
+
+    it('preserves publication category across a path move', async () => {
+      const created = await call(POST, 'POST', { body: { path: '/post/trip', renderer: 'markdown', content: 'trip' } })
+      const id = created.data.file.id
+      const moved = await call(PATCH, 'PATCH', { id, body: { path: '/notes/trip', baseRevision: 1 } })
+      expect(moved.data.file.path).toBe('/notes/trip')
+      expect(await readActiveByIdForOwner(env, id, 7)).toMatchObject({ source: MarkdownSource.Post })
+    })
+
+    it('allows only one web or plugin writer to advance the same revision', async () => {
+      const [plugin, web] = await Promise.all([
+        call(PUT, 'PUT', { body: { content: 'plugin', baseRevision: 1 } }),
+        saveFile(env, { id: 1, path: '/旅行/北京', content: 'web', private: false, userId: 7, renderer: 'markdown', baseRevision: 1 }),
+      ])
+      expect([plugin.status === 200, web.status === 'saved'].filter(Boolean)).toHaveLength(1)
+      expect(await connectDB(env).query.markdown.findFirst({ where: eq(markdown.id, 1) })).toMatchObject({ revision: 2 })
+    })
+  })
+}

@@ -1,2 +1,4 @@
+packages:
+  - plugins/obsidian-koalablog
 ignoredBuiltDependencies:
   - workerd

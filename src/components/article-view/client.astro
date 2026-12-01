@@ -9,13 +9,14 @@ import Outline from './outline.svelte'
 interface Props {
   article: FileRecord
   content: string
+  readerSource: string
   renderLangSet?: Set<string>
   activePaths?: string[]
   showOutline?: boolean
   showDate?: boolean
 }
 
-const { article, content, renderLangSet, activePaths = [] } = Astro.props
+const { article, content, readerSource, renderLangSet, activePaths = [] } = Astro.props
 
 const source = article?.source
 const displayTitle = getDisplayTitle(article)
@@ -27,7 +28,7 @@ const headings = showOutline ? await extractHeadings(contentWithIds) : []
 ---
 
 <main class="article-main">
-  <article-client data-article={JSON.stringify(article)} data-active-paths={JSON.stringify(activePaths)} data-lang-set={langSet} data-show-outline={showOutline}>
+  <article-client data-source={readerSource} data-active-paths={JSON.stringify(activePaths)} data-lang-set={langSet} data-show-outline={showOutline}>
     <div class="article-header">
       <h2 style="position: relative; margin-top: 0;">
         { displayTitle }
@@ -48,18 +49,18 @@ const headings = showOutline ? await extractHeadings(contentWithIds) : []
 class ArticleClient extends HTMLElement {
   articleEl: HTMLElement | null = null
   serverArticleEl: HTMLElement | null = null
-  mdModulePromise: Promise<typeof import('@/lib/markdown')>
+  mdModulePromise: Promise<typeof import('@/lib/markdown/render-it')>
 
   constructor() {
     super()
-    this.mdModulePromise = import('@/lib/markdown')
+    this.mdModulePromise = import('@/lib/markdown/render-it')
   }
 
   async connectedCallback() {
     this.articleEl = this.querySelector('#article')
     this.serverArticleEl = this.querySelector('#serverArticle')
 
-    const article = JSON.parse(this.dataset.article || '')
+    const source = this.dataset.source ?? ''
     const langSet = this.dataset.langSet?.split(',') || []
     const activePaths = JSON.parse(this.dataset.activePaths || '[]') as string[]
 
@@ -68,7 +69,7 @@ class ArticleClient extends HTMLElement {
       import('@/lib/utils/heading-id'),
     ])
 
-    const content = article ? (await mdModule.md({ langSet, allFilePaths: activePaths })).render(article?.content ?? '') : ''
+    const content = await mdModule.highlightArticleBody(source, { langSet, allFilePaths: activePaths })
     const contentWithIds = await headingIdModule.addHeadingIds(content)
 
     this.serverArticleEl?.remove()
