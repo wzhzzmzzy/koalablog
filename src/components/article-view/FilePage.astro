@@ -37,6 +37,7 @@ if (article.renderer === 'svelte') {
 
 let activePaths: string[] = []
 let content = ''
+let readerSource = ''
 let firstParagraph: RegExpExecArray | null = null
 let isBigArticle = false
 let renderLangSet = new Set<string>()
@@ -47,6 +48,7 @@ if (article.renderer === 'markdown') {
   activePaths = await readActivePaths(Astro.locals.runtime?.env, Astro.locals.session?.userId ?? undefined)
   const rendered = await renderIt(isBigArticle, article, pageConfig.theme, activePaths)
   content = rendered.content
+  readerSource = rendered.readerSource ?? ''
   renderLangSet = rendered.renderLangSet ?? new Set<string>()
   firstParagraph = /<p>(.*?)<\/p>/.exec(content)
 }
@@ -73,7 +75,7 @@ if (article.renderer === 'markdown') {
           {
             !isBigArticle
               ? <ArticleView article={article} content={content} />
-              : <ArticleClient article={article} content={content} renderLangSet={renderLangSet} {activePaths} />
+              : <ArticleClient article={article} {readerSource} content={content} renderLangSet={renderLangSet} {activePaths} />
           }
         </Layout>
       )
