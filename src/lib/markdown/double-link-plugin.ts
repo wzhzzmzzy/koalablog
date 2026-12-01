@@ -23,6 +23,8 @@ export function wikiLinkResolver(visiblePaths: readonly string[] = []) {
   }
 
   return (reference: string) => {
+    if (reference.startsWith('/') && paths.has(reference))
+      return { path: reference as AbsoluteFilePath, label: reference, fragment: '', visible: true, samePage: false, candidates: [] }
     const pipe = reference.indexOf('|')
     const destination = (pipe < 0 ? reference : reference.slice(0, pipe)).trim()
     const label = pipe < 0 ? destination : reference.slice(pipe + 1).trim() || destination
@@ -94,7 +96,7 @@ export function useDoubleLink(md: MarkdownIt, options: DoubleLinkPluginOptions =
     const { path, label, fragment, visible, samePage, candidates } = resolve(tokens[index].content)
     const linked = path && (visible || env?.linkUnresolvedFileReferences === true)
     // Preserve readable Unicode while keeping reserved URL characters inside a path segment.
-    const href = linked ? path.replace(/[%?#\\]/g, encodeURIComponent) + fragment : samePage ? fragment : ''
+    const href = linked ? path.replace(/[%?#|\\]/g, encodeURIComponent) + fragment : samePage ? fragment : ''
     const attrs = [
       ['href', href],
       ['class', options.className ?? 'outgoing-link'],

@@ -27,6 +27,14 @@ describe('obsidian reader formats', () => {
     expect(analyzeMarkdownSource(fixture).outgoingPaths).toEqual([])
   })
 
+  it('does not parse a backtick in a comment as a code span delimiter', () => {
+    const source = 'Before %%hidden ` secret%% after ` visible.'
+    const readerSource = stripObsidianComments(source)
+    expect(readerSource).toBe('Before  after ` visible.')
+    expect(rawMd().render(source)).not.toContain('secret')
+    expect(stripObsidianComments('`%%literal%%` %%hidden `%%')).toBe('`%%literal%%` ')
+  })
+
   it('renders callouts, mark, footnotes, and unknown code fences in both rendering paths', async () => {
     for (const renderer of [rawMd(), await md({ langSet: ['not-a-known-lexer'] })]) {
       const html = renderer.render(fixture)

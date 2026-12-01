@@ -59,6 +59,13 @@ describe('double-link-plugin', () => {
       expect(md.render(`![[${src}|300]]`)).not.toContain('<img')
   })
 
+  it('resolves a visible historical absolute path before splitting on hash or pipe', () => {
+    const md = createMd({ allFilePaths: ['/posts/A#B', '/posts/C|D'] })
+    expect(md.render('[[/posts/A#B]]')).toContain('href="/posts/A%23B"')
+    expect(md.render('[[/posts/C|D]]')).toContain('href="/posts/C%7CD"')
+    expect(md.render('[[/posts/A#B]]')).toContain('data-path="/posts/A#B"')
+  })
+
   it('marks a missing absolute Path as unresolved', () => {
     const result = createMd({ allFilePaths: [] }).render('[[/missing]]')
 
