@@ -52,7 +52,7 @@ export async function parseMarkdownContent(
     // Extract meta information if available
     const meta = includeMeta ? (mdInstance as any).meta : undefined
 
-    const { outgoingPaths, tags } = analyzeMarkdownSource(processedContent)
+    const { outgoingPaths, tags } = analyzeMarkdownSource(parseLeadingFrontmatter(processedContent).body, options.allFilePaths)
 
     return {
       html,

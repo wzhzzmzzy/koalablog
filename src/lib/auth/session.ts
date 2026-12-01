@@ -1,6 +1,10 @@
+import { and, eq, lte, ne } from 'drizzle-orm'
+import { connectDB } from '@/db'
+import { adminSession } from '@/db/schema'
 // #if !CF_PAGES
 import { storage } from '@/lib/kv/local'
 // #endif
+import { hashApiToken } from './api-token'
 
 export const SESSION_COOKIE_NAME = 'koala-session'
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7
@@ -96,6 +100,13 @@ export async function createSession(
     role: input.role,
     expiresAt: Date.now() + SESSION_TTL_SECONDS * 1000,
   }
+  if (input.role === 'admin') {
+    const db = connectDB(env)
+    await db.batch([
+      db.delete(adminSession).where(lte(adminSession.expiresAt, Date.now())),
+      db.insert(adminSession).values({ sessionHash: await hashApiToken(id), userId: input.userId, expiresAt: record.expiresAt }),
+    ])
+  }
   await store.set(sessionKey(id), record, SESSION_TTL_SECONDS)
   return id
 }
@@ -110,6 +121,7 @@ export async function readSession(env: Env | undefined, id: string, kv?: Session
 
 export async function deleteSession(env: Env | undefined, id: string, kv?: SessionKv): Promise<void> {
   const store = kv ?? resolveSessionKv(env)
+  await connectDB(env).delete(adminSession).where(eq(adminSession.sessionHash, await hashApiToken(id)))
   await store.delete(sessionKey(id))
 }
 
@@ -120,6 +132,10 @@ export async function deleteSessionsForUser(
   exceptId?: string,
 ): Promise<void> {
   const store = kv ?? resolveSessionKv(env)
+  await connectDB(env).delete(adminSession).where(and(
+    eq(adminSession.userId, userId),
+    exceptId ? ne(adminSession.sessionHash, await hashApiToken(exceptId)) : undefined,
+  ))
   const keys = await store.list(SESSION_KEY_PREFIX)
   await Promise.all(keys.map(async (key) => {
     if (exceptId && key === sessionKey(exceptId))

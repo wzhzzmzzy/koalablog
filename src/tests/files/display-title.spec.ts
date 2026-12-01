@@ -3,6 +3,14 @@ import { MarkdownSource } from '@/db'
 import { getDisplayTitle } from '@/lib/files/display-title'
 
 describe('getDisplayTitle', () => {
+  it('hides comments in frontmatter titles on reader surfaces', () => {
+    expect(getDisplayTitle({
+      source: MarkdownSource.Post,
+      title: 'fallback',
+      content: '---\ntitle: "Hello %%hidden title%%"\n---',
+    })).toBe('Hello')
+  })
+
   it('uses a Post frontmatter title without changing the File Title', () => {
     expect(getDisplayTitle({
       source: MarkdownSource.Post,

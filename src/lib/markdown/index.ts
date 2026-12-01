@@ -5,8 +5,10 @@ import MarkdownIt from 'markdown-it'
 // eslint-disable-next-line ts/ban-ts-comment
 // @ts-ignore
 import MarkdownItContainer from 'markdown-it-container'
+import { useObsidianComments } from './comments'
 import { type DoubleLinkPluginOptions, useDoubleLink } from './double-link-plugin'
 import { type ParsedMeta, useMetaPlugin } from './meta-plugin'
+import { useObsidianFormat } from './obsidian-format'
 import { type ThemeConfig, useShiki } from './shiki'
 import { useTagPlugin } from './tag-plugin'
 import { useTodoPlugin } from './todo-plugin'
@@ -53,6 +55,8 @@ export async function md(opt: {
 } = {}) {
   const md: KoalaMdInstance = MarkdownIt({ html: true })
   useMetaPlugin(md)
+  useObsidianComments(md)
+  useObsidianFormat(md)
   expandable(md)
   tex(md)
   await useShiki(md, opt)
@@ -71,6 +75,8 @@ export function rawMd(opt: {
   const md: KoalaMdInstance = MarkdownIt({ html: true })
   if (opt.meta ?? true)
     useMetaPlugin(md)
+  useObsidianComments(md)
+  useObsidianFormat(md)
   expandable(md)
   opt.tex && tex(md)
 
@@ -87,10 +93,10 @@ export function rawMd(opt: {
     md.renderLangSet?.clear()
   })
   md.renderer.rules.fence = function (tokens, idx, options, env, self) {
-    const lang = tokens[idx].info
+    const lang = tokens[idx].info.trim().split(/\s+/)[0]
     md.renderLangSet?.add(lang)
     const rawCodeHtml = defaultFence(tokens, idx, options, env, self)
-    return `<div class="code-block"><span class="code-lang">${(lang || '').toUpperCase()}</span><div class="code-content">${rawCodeHtml}</div></div>\n`
+    return `<div class="code-block"><span class="code-lang">${md.utils.escapeHtml(lang.toUpperCase())}</span><div class="code-content">${rawCodeHtml}</div></div>\n`
   }
   return md
 }

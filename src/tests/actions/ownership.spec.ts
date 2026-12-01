@@ -185,6 +185,22 @@ describe('file Prefix read scopes', () => {
     expect(JSON.stringify(files)).not.toContain('/private/secret')
   })
 
+  it('hides cached fields for a legacy Markdown comment in public reads while preserving the owned copy', async () => {
+    const file = await createOwnedFile(7, '/data/legacy')
+    const client = createClient({ url: process.env.SQLITE_URL! })
+    const content = '---\ntags: ["visible", "hidden"]\n---\n\n%% #hidden [[/hidden-note]] %%'
+    await client.execute({
+      sql: 'UPDATE markdown SET content = ?, tags = ?, outgoing_links = ? WHERE id = ?',
+      args: [content, '["visible","hidden"]', '["/hidden-note"]', file.id],
+    })
+    client.close()
+    const [publicFile] = await byPrefix.orThrow.call(createContext(), { prefix: '/data', scope: 'public' })
+    expect(JSON.stringify(publicFile)).not.toContain('hidden')
+    expect(publicFile.tags).toBe('["visible"]')
+    const [owned] = await byPrefix.orThrow.call(createContext(7), { prefix: '/data' })
+    expect(owned.content).toBe(content)
+  })
+
   it('rejects unknown scopes instead of falling back to an unscoped database read', async () => {
     await expect(byPrefix.orThrow.call(createContext(), { prefix: '/data', scope: 'all' } as any))
       .rejects

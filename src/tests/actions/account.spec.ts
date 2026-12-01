@@ -8,6 +8,7 @@ import { changePassword } from '@/actions/form/account'
 import { createUser, findUserByUsername } from '@/db/user'
 import { hashPassword, verifyPassword } from '@/lib/auth/password'
 import { createSession, SESSION_COOKIE_NAME } from '@/lib/auth/session'
+import adminSchema from '../../../migrations/0004_admin_files.sql?raw'
 
 vi.mock('@/lib/auth', () => ({
   authInterceptor: async (ctx: any) => {
@@ -46,6 +47,7 @@ function useAccountDatabase() {
       );
       CREATE UNIQUE INDEX api_token_hash_unique ON api_token (tokenHash);
     `)
+    await client.executeMultiple(adminSchema)
     client.close()
   })
 

@@ -1,0 +1,7 @@
+.koala-controls { padding: var(--size-4-2) var(--size-4-3); border-bottom: 1px solid var(--background-modifier-border); }
+.koala-controls > span { display: block; color: var(--text-muted); font-size: var(--font-ui-small); overflow-wrap: anywhere; }
+.koala-controls button { margin: var(--size-2-1); }
+.koala-detail:not(:empty) { max-height: 35vh; overflow: auto; padding: var(--size-4-2); }
+.koala-detail label, .koala-detail small { display: block; }
+.koala-detail input { width: 100%; }
+.koala-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

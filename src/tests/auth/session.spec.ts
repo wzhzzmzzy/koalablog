@@ -1,5 +1,11 @@
 import type { SessionKv } from '@/lib/auth/session'
-import { describe, expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import { unlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { drizzle } from 'drizzle-orm/libsql'
+import { migrate } from 'drizzle-orm/libsql/migrator'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSession, deleteSession, deleteSessionsForUser, readSession, SESSION_TTL_SECONDS } from '@/lib/auth/session'
 
 function memorySessionKv(): SessionKv & { entries: Map<string, unknown> } {
@@ -20,6 +26,28 @@ function memorySessionKv(): SessionKv & { entries: Map<string, unknown> } {
 const env = {} as Env
 
 describe('session lifecycle over KV', () => {
+  let databasePath: string
+
+  beforeEach(async () => {
+    databasePath = join(tmpdir(), `koalablog-session-${randomUUID()}.db`)
+    const url = `file:${databasePath}`
+    vi.stubEnv('SQLITE_URL', url)
+    const db = drizzle({ connection: { url } })
+    try {
+      await migrate(db, { migrationsFolder: 'migrations' })
+      await db.$client.execute(`INSERT INTO user(id, username, passwordHash, passwordSalt, role)
+        VALUES (7, 'member', 'hash', 'salt', 'member'), (8, 'admin', 'hash', 'salt', 'admin')`)
+    }
+    finally {
+      db.$client.close()
+    }
+  })
+
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    await unlink(databasePath)
+  })
+
   it('creates, reads, and deletes a Session identified by an opaque id', async () => {
     const kv = memorySessionKv()
 

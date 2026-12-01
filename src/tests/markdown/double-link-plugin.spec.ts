@@ -27,11 +27,36 @@ describe('double-link-plugin', () => {
     expect(result).toContain('>/wiki//entry</a>')
   })
 
-  it('never resolves Title or relative shorthand', () => {
+  it('resolves vault-qualified paths and unique exact names within the visible index', () => {
     const md = createMd({ allFilePaths: ['/post/existing-post'] })
 
     expect(md.render('[[Existing Post]]')).not.toContain('href=')
-    expect(md.render('[[post/existing-post]]')).not.toContain('href=')
+    expect(md.render('[[post/existing-post]]')).toContain('href="/post/existing-post"')
+    expect(md.render('[[existing-post]]')).toContain('href="/post/existing-post"')
+  })
+
+  it('shares heading and alias semantics with Obsidian and keeps a local heading in this tab', () => {
+    const md = createMd({ allFilePaths: ['/旅行/上海'] })
+    expect(md.render('[[上海#路线|散步]]')).toMatch(/href="\/旅行\/上海#e8b7afe7babf".*>散步<\/a>/)
+    expect(md.render('[[#路线|出发]]')).toMatch(/href="#e8b7afe7babf".*target="_self".*>出发<\/a>/)
+    expect(md.render('[[旅行/上海|<b>]]')).toContain('>&lt;b&gt;</a>')
+  })
+
+  it('only lists visible names when a short reference is ambiguous', () => {
+    const md = createMd({ allFilePaths: ['/北/上海', '/南/上海'] })
+    const html = md.render('[[上海#路线|散步]]')
+    expect(html).not.toContain('href=')
+    expect(html).toContain('同名文章：/北/上海、/南/上海')
+    expect(html).not.toContain('data-file-reference')
+  })
+
+  it('embeds explicit public image keys and keeps unknown or private embeds literal', () => {
+    const md = createMd()
+    expect(md.render('![[/api/oss/attachments_2026/地图.png|300x200]]')).toContain(
+      '<img src="/api/oss/attachments_2026/地图.png" alt="地图.png" width="300" height="200">',
+    )
+    for (const src of ['地图.png', '/api/oss/sync-attachments_private/a.png', '/api/oss/attachments_../a.png', 'https://example.com/a.png'])
+      expect(md.render(`![[${src}|300]]`)).not.toContain('<img')
   })
 
   it('marks a missing absolute Path as unresolved', () => {
