@@ -1,51 +1,13 @@
-const { ItemView, Menu, Modal, Notice, setIcon } = require('obsidian')
+const { ItemView, Menu, Notice, setIcon } = require('obsidian')
 
 const TREE = 'koalablog-tree'
 const DROP_TYPE = 'application/x-koalablog-file'
 const nameOf = path => path.split('/').filter(Boolean).at(-1)
 const directoryOf = path => path.slice(0, path.lastIndexOf('/') + 1)
 
-function form(parent, label, initial, pathFor, apply, cancel, previousPath) {
-  const box = parent.createEl('form', { cls: 'koala-path-form' })
-  const input = box.createEl('label', { text: label }).createEl('input', { type: 'text' })
-  input.value = initial
-  input.required = true
-  const preview = box.createDiv({ cls: 'setting-item-description' })
-  input.oninput = () => {
-    const path = pathFor(input.value.trim())
-    preview.setText(previousPath ? `${previousPath} → ${path}。改名会改变网址，已有引用保留原文。` : path)
-  }
-  input.oninput()
-  const ok = box.createEl('button', { text: '确认', type: 'submit' })
-  const back = box.createEl('button', { text: '取消', type: 'button' })
-  back.onclick = cancel
-  box.onkeydown = (event) => {
-    event.stopPropagation()
-    if (event.key === 'Escape' && !event.isComposing && !ok.disabled) {
-      event.preventDefault()
-      cancel()
-    }
-    if (event.key === 'Enter' && event.isComposing)
-      event.preventDefault()
-  }
-  box.onsubmit = async (event) => {
-    event.preventDefault()
-    if (ok.disabled)
-      return
-    ok.disabled = back.disabled = input.disabled = true
-    try {
-      await apply(input.value.trim())
-      cancel()
-    }
-    catch (error) {
-      preview.setText(error.message)
-      ok.disabled = back.disabled = input.disabled = false
-      input.focus()
-    }
-  }
-  input.select()
-  input.focus()
-  return input
+function spin(icon, loading) {
+  icon.toggleClass('koala-loading', loading)
+  setIcon(icon, loading ? 'loader-circle' : 'right-triangle')
 }
 
 class FileTree extends ItemView {
@@ -54,6 +16,7 @@ class FileTree extends ItemView {
     this.plugin = plugin
     this.expanded = new Set()
     this.loadId = 0
+    this.files = new WeakMap()
   }
 
   getViewType() {
@@ -69,19 +32,35 @@ class FileTree extends ItemView {
   }
 
   async onOpen() {
+    this.contentEl.addClass('koala-tree')
     const tools = this.contentEl.createDiv({ cls: 'nav-header' }).createDiv({ cls: 'nav-buttons-container' })
     const action = (icon, title, run) => {
-      const button = tools.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': title, title } })
+      const button = tools.createEl('button', { cls: 'clickable-icon nav-action-button', attr: { 'aria-label': title, title } })
       setIcon(button, icon)
       button.onclick = run
     }
-    action('file-plus', '在根目录新建文章', () => this.edit('create', '/'))
+    action('edit', '新建文章', () => this.create('/'))
     action('refresh-cw', '刷新目录', () => this.refresh())
     this.dropOn(tools, '/')
     this.list = this.contentEl.createDiv({
       cls: 'nav-files-container',
       attr: { 'role': 'tree', 'aria-label': '博客文件' },
     })
+    this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => {
+      if (leaf?.getRoot() === this.app.workspace.rootSplit)
+        this.activeFile = leaf.view.plugin === this.plugin ? leaf.view.remoteId : null
+      for (const row of this.list.querySelectorAll('[data-id]'))
+        row.toggleClass('is-active', Number(row.dataset.id) === this.activeFile)
+    }))
+    this.registerDomEvent(this.list.ownerDocument.defaultView, 'keydown', (event) => {
+      const row = event.target
+      const entry = this.files.get(row)
+      if (event.key !== 'F2' || event.isComposing || !entry || !this.list.contains(row))
+        return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      this.renameInTree(row, entry)
+    }, true)
     this.list.onkeydown = event => this.navigate(event)
     await this.refresh()
   }
@@ -91,7 +70,9 @@ class FileTree extends ItemView {
       return
     const load = ++this.loadId
     this.dragged = null
-    this.list.setText('正在连接…')
+    this.list.empty()
+    const progress = this.list.createDiv({ cls: 'koala-tree-progress', attr: { 'role': 'status', 'aria-label': '正在连接博客' } })
+    spin(progress, true)
     try {
       const { siteId } = await this.plugin.connection()
       if (load !== this.loadId)
@@ -115,18 +96,27 @@ class FileTree extends ItemView {
     this.siteId = null
   }
 
-  async page(container, prefix, load, cursor = '') {
+  async page(container, prefix, load, cursor = '', arrow) {
     const status = container.createDiv({ attr: { role: 'status' } })
-    status.setText('正在读取…')
+    if (arrow) {
+      spin(arrow, true)
+      arrow.parentElement.setAttribute('aria-busy', 'true')
+    }
+    else {
+      status.setAttribute('aria-label', '正在读取目录')
+      spin(status, true)
+    }
     const next = (text, cursorToLoad) => {
       status.empty()
+      status.removeClass('koala-loading')
+      status.removeAttribute('aria-label')
       status.createEl('button', { text }).onclick = () => {
         status.remove()
-        void this.page(container, prefix, load, cursorToLoad)
+        void this.page(container, prefix, load, cursorToLoad, arrow)
       }
     }
     try {
-      const params = new URLSearchParams({ prefix })
+      const params = new URLSearchParams({ prefix, order: 'folders-first' })
       if (cursor)
         params.set('cursor', cursor)
       const { status: http, data } = await this.plugin.requestFor(this.siteId, `/api/sync/files?${params}`)
@@ -140,6 +130,8 @@ class FileTree extends ItemView {
         next('加载更多', data.nextCursor)
       }
       else if (!data.entries.length && !cursor) {
+        status.removeClass('koala-loading')
+        status.removeAttribute('aria-label')
         status.setText('此目录为空')
       }
       else {
@@ -150,13 +142,24 @@ class FileTree extends ItemView {
       if (load === this.loadId)
         next(`${error.message} · 重试`, cursor)
     }
+    finally {
+      if (arrow) {
+        spin(arrow, false)
+        arrow.parentElement.removeAttribute('aria-busy')
+      }
+    }
   }
 
   row(parent, entry, load) {
     const directory = entry.kind === 'directory'
-    const item = parent.createDiv({ cls: directory ? 'nav-folder' : 'nav-file' })
+    const item = parent.createDiv({ cls: directory ? 'tree-item nav-folder' : 'tree-item nav-file' })
+    if (directory) {
+      const firstFile = parent.querySelector(':scope > .nav-file')
+      if (firstFile)
+        parent.insertBefore(item, firstFile)
+    }
     const row = item.createDiv({
-      cls: directory ? 'nav-folder-title tree-item-self' : 'nav-file-title tree-item-self',
+      cls: directory ? 'tree-item-self nav-folder-title is-clickable mod-collapsible' : 'tree-item-self nav-file-title tappable is-clickable',
       attr: {
         role: 'treeitem',
         tabindex: this.list.querySelector('[role=treeitem]') ? '-1' : '0',
@@ -164,9 +167,21 @@ class FileTree extends ItemView {
       },
     })
     row.dataset.path = entry.path
-    const icon = row.createSpan({ cls: 'tree-item-icon' })
-    setIcon(icon, directory ? 'chevron-right' : entry.private ? 'lock-keyhole' : 'file')
-    row.createSpan({ cls: 'tree-item-inner', text: nameOf(entry.path) })
+    const icon = directory ? row.createDiv({ cls: 'tree-item-icon collapse-icon is-collapsed' }) : null
+    if (directory) {
+      setIcon(icon, 'right-triangle')
+    }
+    else {
+      this.files.set(row, entry)
+      row.dataset.id = String(entry.id)
+      row.toggleClass('is-active', entry.id === this.activeFile)
+      const type = entry.renderer === 'svelte' ? 'Svelte' : 'Markdown'
+      row.title = `${entry.path} · ${type} · ${entry.private ? '私密' : '公开'}`
+      row.setAttribute('aria-label', row.title)
+      if (entry.renderer === 'svelte')
+        setIcon(row.createDiv({ cls: 'tree-item-icon' }), 'braces')
+    }
+    const title = row.createDiv({ cls: directory ? 'tree-item-inner nav-folder-title-content' : 'tree-item-inner nav-file-title-content', text: nameOf(entry.path) })
     row.onfocus = () => {
       const old = this.list.querySelector('[role=treeitem][tabindex="0"]')
       if (old && old !== row)
@@ -177,14 +192,14 @@ class FileTree extends ItemView {
     const open = () => this.plugin.openFile(siteId, entry.id).catch(error => void new Notice(error.message))
     let toggle
     if (directory) {
-      const group = item.createDiv({ cls: 'nav-folder-children', attr: { role: 'group' } })
+      const group = item.createDiv({ cls: 'tree-item-children nav-folder-children', attr: { role: 'group' } })
       group.hidden = true
       row.setAttribute('aria-expanded', 'false')
       let loaded = false
       toggle = () => {
         group.hidden = !group.hidden
         row.setAttribute('aria-expanded', String(!group.hidden))
-        setIcon(icon, group.hidden ? 'chevron-right' : 'chevron-down')
+        icon.toggleClass('is-collapsed', group.hidden)
         if (group.hidden) {
           this.expanded.delete(entry.path)
         }
@@ -192,7 +207,7 @@ class FileTree extends ItemView {
           this.expanded.add(entry.path)
           if (!loaded) {
             loaded = true
-            void this.page(group, entry.path, load)
+            void this.page(group, entry.path, load, '', icon)
           }
         }
       }
@@ -212,7 +227,7 @@ class FileTree extends ItemView {
       }
     }
     row.onclick = () => {
-      if (load !== this.loadId)
+      if (title.isContentEditable || load !== this.loadId)
         return
       row.focus()
       if (directory)
@@ -236,22 +251,50 @@ class FileTree extends ItemView {
             }),
         )
       if (directory) {
-        add('在此新建文章', 'file-plus', () => this.edit('create', entry.path))
+        add('在此新建文章', 'edit', () => this.create(entry.path))
       }
       else {
         add('打开', 'file', open)
-        add('重命名', 'pencil', () => this.edit('rename', entry, row))
-        add('移动到…', 'folder-input', () => this.edit('move', entry))
-        add('编辑完整路径', 'pencil-line', () => this.edit('path', entry))
       }
       menu.showAtMouseEvent(event)
     }
-    row.onkeydown = (event) => {
-      if (event.key !== 'F2' || directory || event.isComposing)
+  }
+
+  renameInTree(row, entry) {
+    const siteId = this.siteId
+    const load = this.loadId
+    const title = row.querySelector('.nav-file-title-content')
+    title.contentEditable = 'plaintext-only'
+    title.focus()
+    const range = title.ownerDocument.createRange()
+    range.selectNodeContents(title)
+    const selection = title.ownerDocument.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    title.onkeydown = (key) => {
+      key.stopPropagation()
+      if (key.isComposing || !['Enter', 'Escape'].includes(key.key))
         return
-      event.preventDefault()
-      event.stopPropagation()
-      this.edit('rename', entry, row)
+      key.preventDefault()
+      if (key.key === 'Escape')
+        title.setText(nameOf(entry.path))
+      row.focus()
+    }
+    title.onblur = async () => {
+      const name = title.textContent.trim()
+      title.removeAttribute('contenteditable')
+      title.onblur = title.onkeydown = null
+      title.setText(nameOf(entry.path))
+      if (!name || name === title.textContent || load !== this.loadId || !title.isConnected)
+        return
+      if (name.includes('/'))
+        return void new Notice('文件名中不能包含 /。')
+      try {
+        await this.plugin.renameFile(siteId, entry, directoryOf(entry.path) + name)
+      }
+      catch (error) {
+        void new Notice(error.message)
+      }
     }
   }
 
@@ -317,71 +360,39 @@ class FileTree extends ItemView {
       const { entry } = this.dragged
       this.dragged = null
       if (directoryOf(entry.path) !== prefix)
-        this.edit('move', entry, undefined, prefix)
+        void this.plugin.renameFile(this.siteId, entry, prefix + nameOf(entry.path)).catch(error => void new Notice(error.message))
     }
   }
 
-  edit(mode, entry, row, targetDirectory) {
-    const siteId = this.siteId
-    const load = this.loadId
-    if (!siteId)
-      return void new Notice('请先连接博客。')
-    const create = mode === 'create'
-    const move = mode === 'move'
-    const rename = mode === 'rename'
-    const prefix = create ? entry : directoryOf(entry.path)
-    const initial = create ? '' : rename ? nameOf(entry.path) : move ? targetDirectory || prefix : entry.path
-    const pathFor = value =>
-      move ? `${value.replace(/\/+$/, '')}/${nameOf(entry.path)}` : create || rename ? prefix + value : value
-    const apply = async (value) => {
-      if (this.loadId !== load || this.siteId !== siteId)
-        throw new Error('目录已刷新，请再次选择文章。')
-      if (!value || (create || rename ? value.includes('/') : !value.startsWith('/')))
-        throw new Error(create || rename ? '请输入不含斜线的名称。' : '请输入以 / 开头的路径。')
-      const path = pathFor(value)
-      if (create)
-        await this.plugin.createFile(siteId, path)
-      else if (path !== entry.path)
-        await this.plugin.renameFile(siteId, entry, path)
-    }
-    if (rename) {
-      if (row.nextElementSibling?.matches('form'))
-        return
-      row.hidden = true
-      form(
-        row.parentElement,
-        '新文件名',
-        initial,
-        pathFor,
-        apply,
-        () => {
-          row.nextElementSibling?.remove()
-          row.hidden = false
-          row.focus()
-        },
-        entry.path,
-      )
+  async create(prefix) {
+    if (!this.siteId || this.creating)
       return
+    this.creating = true
+    try {
+      if (prefix !== '/')
+        this.expanded.add(prefix)
+      const siteId = this.siteId
+      const known = new Set(Array.from(this.list.querySelectorAll('[data-id]'), row => row.dataset.path))
+      for (let number = 0; ; number++) {
+        const path = prefix + (number ? `未命名 ${number}` : '未命名')
+        if (known.has(path) && !this.plugin.creates.has(`${siteId}:${path}`))
+          continue
+        try {
+          const leaf = await this.plugin.createFile(siteId, path)
+          leaf.view.editPath(leaf.view.inlineTitleEl?.getClientRects().length ? leaf.view.inlineTitleEl : leaf.view.titleEl)
+          break
+        }
+        catch (error) {
+          if (error.code !== 'PATH_CONFLICT')
+            throw error
+        }
+      }
     }
-    const modal = new Modal(this.app)
-    modal.setTitle(create ? '新建私密文章' : move ? '移动到…' : '编辑完整路径')
-    modal.open()
-    const input = form(
-      modal.contentEl,
-      create ? '文件名' : move ? '目标目录' : '完整路径',
-      initial,
-      pathFor,
-      apply,
-      () => modal.close(),
-      create ? null : entry.path,
-    )
-    if (move) {
-      const list = modal.contentEl.createEl('datalist')
-      list.id = `koalablog-dirs-${this.leaf.id}`
-      input.setAttribute('list', list.id)
-      list.createEl('option', { value: '/' })
-      for (const el of this.list.querySelectorAll('[aria-expanded]'))
-        list.createEl('option', { value: el.dataset.path })
+    catch (error) {
+      void new Notice(error.message)
+    }
+    finally {
+      this.creating = false
     }
   }
 }

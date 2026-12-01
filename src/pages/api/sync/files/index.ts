@@ -31,7 +31,15 @@ export const GET: APIRoute = async (ctx) => {
     const limit = Number(ctx.url.searchParams.get('limit') ?? 100)
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)
       return syncJson({ error: 'invalid_limit' }, 400)
-    const result = await readFileDirectoryPage(env, authorization.userId, ctx.url.searchParams.get('prefix') ?? '/', ctx.url.searchParams.get('cursor') ?? '', limit)
+    const params = ctx.url.searchParams
+    const result = await readFileDirectoryPage(
+      env,
+      authorization.userId,
+      params.get('prefix') ?? '/',
+      params.get('cursor') ?? '',
+      limit,
+      params.get('order') === 'folders-first',
+    )
     return syncJson(result)
   }
   catch (error) {

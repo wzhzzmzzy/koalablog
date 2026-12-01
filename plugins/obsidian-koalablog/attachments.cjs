@@ -59,18 +59,12 @@ function listAttachments(text, siteUrl) {
   return paths
 }
 
-function installAttachments(view, bar, notify) {
+function installAttachments(view, notify) {
   const { Modal } = require('obsidian')
   let openModal
-  const fileInput = bar.createEl('input', { type: 'file' })
+  const fileInput = view.containerEl.createEl('input', { type: 'file' })
   fileInput.hidden = true
   fileInput.multiple = true
-  const insert = bar.createEl('button', {
-    text: '插入私密附件',
-    title: '上传到站主工作区，公开文章的读者无法查看。',
-  })
-  insert.onclick = () => fileInput.click()
-
   async function upload(files) {
     const draft = view.draft
     const request = view.request
@@ -124,8 +118,7 @@ function installAttachments(view, bar, notify) {
     )
   }
 
-  const show = bar.createEl('button', { text: '查看附件' })
-  show.onclick = () => {
+  function show() {
     if (!view.draft)
       return
     openModal?.close()
@@ -196,7 +189,7 @@ function installAttachments(view, bar, notify) {
     }),
   )
   view.register(() => openModal?.close())
-  return () => openModal?.close()
+  return { insert: () => fileInput.click(), show, close: () => openModal?.close() }
 }
 
 module.exports = { installAttachments, uploadAttachment, listAttachments }
