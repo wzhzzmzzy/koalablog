@@ -22,10 +22,22 @@ export function stripObsidianComments(source: string): string {
   let commentStart = -1
   let keepFrom = 0
   let result = ''
-  function scan(start: number, end: number) {
-    // Backtick code spans close on a run of exactly the same length within a paragraph.
-    const markers = /\\[\\`%]|(?<!`)(`+)(?!`)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])+?(?<!`)\1(?!`)|%%/g
-    for (const match of source.slice(start, end).matchAll(markers)) {
+  function scan(start: number, end: number, codeBlock = false) {
+    // Within comments, Markdown syntax is plain text. In particular, a
+    // backtick there cannot pair with one after the end of the comment.
+    const outside = /\\[\\`%]|(?<!`)(`+)(?!`)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])+?(?<!`)\1(?!`)|%%/g
+    const inside = /\\[\\%]|%%/g
+    const section = source.slice(start, end)
+    let offset = 0
+    while (offset < section.length) {
+      if (commentStart < 0 && codeBlock)
+        return
+      const markers = commentStart < 0 ? outside : inside
+      markers.lastIndex = offset
+      const match = markers.exec(section)
+      if (!match)
+        return
+      offset = markers.lastIndex
       if (match[0] !== '%%')
         continue
       const position = start + match.index
@@ -43,6 +55,7 @@ export function stripObsidianComments(source: string): string {
   let start = 0
   for (const [from, to] of protectedRanges) {
     scan(start, from)
+    scan(from, to, true)
     start = to
   }
   scan(start, source.length)
