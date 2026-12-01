@@ -52,7 +52,7 @@ test('手动预览仅列出本站已知附件路径，外部链接与同名 Vaul
     '![旧凭据](https://user@blog.invalid/attachments/a.jpg)',
     '![本地](cat.png)',
     '![[cat.png]]',
-    '[文章](/api/v1/admin/files/1)',
+    '[文章](/api/sync/files/1)',
     '![第二次出现](/api/sync/attachments/图.png)',
   ].join('\n')
   assert.deepEqual(

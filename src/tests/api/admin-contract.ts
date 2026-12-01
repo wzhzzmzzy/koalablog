@@ -7,20 +7,20 @@ import { apiToken, markdown, user } from '@/db/schema'
 import { hashApiToken } from '@/lib/auth/api-token'
 import { createSession } from '@/lib/auth/session'
 import { putGlobalConfig } from '@/lib/kv'
-import { PUT as upload } from '@/pages/api/v1/admin/attachments/[...path]'
-import { GET as open, PATCH, PUT } from '@/pages/api/v1/admin/files/[id]'
-import { GET as list, POST } from '@/pages/api/v1/admin/files/index'
-import { GET as site } from '@/pages/api/v1/admin/site'
+import { PUT as upload } from '@/pages/api/sync/attachments/[...path]'
+import { GET as open, PATCH, PUT } from '@/pages/api/sync/files/[id]'
+import { GET as list, POST } from '@/pages/api/sync/files/index'
+import { GET as site } from '@/pages/api/sync/site'
 
 export function adminContract(env: Env) {
   const siteId = 'site-for-admin-contract'
-  function call(route: APIRoute, method = 'GET', opts: { token?: string | null, session?: string, site?: string | null, id?: number, query?: string, body?: unknown } = {}) {
+  function call(route: APIRoute, method = 'GET', opts: { token?: string | null, session?: string, site?: string | null, legacy?: boolean, id?: number, query?: string, body?: unknown } = {}) {
     const headers = new Headers()
     if (opts.token !== null)
       headers.set('Authorization', `Bearer ${opts.token ?? 'a'}`)
     if (opts.site !== null)
       headers.set('X-Koala-Site-Id', opts.site ?? siteId)
-    const request = new Request(`https://koala.test/api/v1/admin/files${opts.query ?? ''}`, {
+    const request = new Request(`https://koala.test/api/sync/files${opts.query ?? ''}`, {
       method,
       headers,
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
@@ -29,6 +29,7 @@ export function adminContract(env: Env) {
       request,
       url: new URL(request.url),
       params: { id: String(opts.id ?? 1), path: 'photo.png' },
+      originPathname: opts.legacy ? '/api/v1/admin/files' : '/api/sync/files',
       locals: { runtime: { env } },
       cookies: { get: () => opts.session && ({ value: opts.session }) },
     } as unknown as Parameters<APIRoute>[0]
@@ -85,6 +86,14 @@ export function adminContract(env: Env) {
       expect(await readActiveByIdForOwner(env, 1, 7)).toMatchObject({ content: 'original', revision: 1 })
     })
 
+    it('keeps the legacy Obsidian create status without running a separate write path', async () => {
+      const body = { path: '/legacy', content: 'created through the current implementation' }
+      expect((await call(POST, 'POST', { body, legacy: true, site: null })).status).toBe(409)
+      const result = await call(POST, 'POST', { body, legacy: true })
+      expect(result).toMatchObject({ status: 200, data: { file: { private: true, renderer: 'markdown' } } })
+      expect((await call(open, 'GET', { id: result.data.file.id })).data.file).toEqual(result.data.file)
+    })
+
     it('rejects retries of a stale version after the webpage has saved again', async () => {
       const body = { content: 'plugin save', baseRevision: 1 }
       expect((await call(PUT, 'PUT', { body })).status).toBe(200)
@@ -98,7 +107,7 @@ export function adminContract(env: Env) {
     it('creates private files once and renames public files independently of unsaved content', async () => {
       const opts = { body: { path: '/draft', renderer: 'svelte', content: '<h1>Hello</h1>' } }
       const created = await call(POST, 'POST', opts)
-      expect(created).toMatchObject({ status: 200, data: { file: { private: true, renderer: 'svelte', revision: 1 } } })
+      expect(created).toMatchObject({ status: 201, data: { file: { private: true, renderer: 'svelte', revision: 1 } } })
       expect((await call(POST, 'POST', opts)).status).toBe(409)
       const atPath = await call(list, 'GET', { query: '?path=%2Fdraft' })
       expect(atPath.data.file.id).toBe(created.data.file.id)
