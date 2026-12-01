@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analyzeMarkdownSource, prepareMarkdownSource } from '@/lib/files/analysis'
+import { analyzeMarkdownSource, prepareMarkdownSource, publicMarkdownFields } from '@/lib/files/analysis'
 
 describe('markdown Source analysis', () => {
   it('collects canonical absolute File References and tags in first-seen order', () => {
@@ -151,5 +151,20 @@ describe('markdown Source preparation', () => {
     const result = prepareMarkdownSource('---\ntags: [same, same, Same]\n---\n\nBody')
     expect(result.tags).toEqual(['same', 'Same'])
     expect(result.content).toContain('tags: ["same", "Same"]')
+  })
+})
+
+describe('public Markdown metadata', () => {
+  it('removes old tags copied from comments and retains explicit and visible tags', () => {
+    const source = '---\ntitle: "Hello %%hidden title%%"\ntags: ["hidden", "shared", "explicit"]\n---\n\n%% #hidden #shared [[/hidden-link]] %%\n#shared [[/seen]]'
+    const publicFile = publicMarkdownFields({ content: source, tags: '["hidden"]', outgoing_links: '["/hidden-link"]' })
+    expect(JSON.stringify(publicFile)).not.toContain('hidden')
+    expect(JSON.parse(publicFile.tags!)).toEqual(['shared', 'explicit'])
+    expect(JSON.parse(publicFile.outgoing_links!)).toEqual(['/seen'])
+  })
+
+  it('keeps legacy columns when the percent marks only occur in code', () => {
+    const file = { content: '`%%literal%%`', tags: 'old,categories', outgoing_links: null }
+    expect(publicMarkdownFields(file)).toEqual(file)
   })
 })

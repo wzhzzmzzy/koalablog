@@ -33,6 +33,16 @@ No frontmatter here. #tag [[/wiki/entry]] [[Title]]`
     expect(result.tags).toEqual(['tag'])
   })
 
+  it('resolves rendered links and outgoing references against the same visible paths', async () => {
+    const result = await parseMarkdownContent('[[上海#路线|散步]] [[旅行/上海]] [[#出发]] [[/不可见#节]] [[重名]]', {
+      allFilePaths: ['/旅行/上海', '/甲/重名', '/乙/重名'],
+    })
+    expect(result.outgoingPaths).toEqual(['/旅行/上海'])
+    expect(result.html).toContain('href="/旅行/上海#e8b7afe7babf"')
+    expect(result.html).toContain('>散步</a>')
+    expect(result.html).not.toContain('href="/不可见')
+  })
+
   it('does not strip frontmatter when metadata parsing is excluded', async () => {
     const result = await parseMarkdownContent('---\ntitle: Visible source\n---\n\nBody', { includeMeta: false })
 

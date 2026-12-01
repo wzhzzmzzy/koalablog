@@ -1,10 +1,10 @@
 import type { Token } from 'markdown-it/index.js'
 import type { AbsoluteFilePath } from './types'
 import MarkdownIt from 'markdown-it'
-import { useDoubleLink } from '@/lib/markdown/double-link-plugin'
+import { stripObsidianComments } from '@/lib/markdown/comments'
+import { useDoubleLink, wikiLinkResolver } from '@/lib/markdown/double-link-plugin'
 import { parseLeadingFrontmatter } from '@/lib/markdown/frontmatter'
 import { useTagPlugin } from '@/lib/markdown/tag-plugin'
-import { parseAbsoluteFilePath } from './path'
 
 export interface MarkdownSourceAnalysis {
   tags: string[]
@@ -31,7 +31,12 @@ function inlineChildren(tokens: Token[]): Token[] {
   return tokens.flatMap(token => token.children ?? [])
 }
 
-export function analyzeMarkdownSource(source: string): MarkdownSourceAnalysis {
+export function analyzeMarkdownSource(source: string, visiblePaths?: readonly string[]): MarkdownSourceAnalysis {
+  return analyzeBody(stripObsidianComments(source), visiblePaths)
+}
+
+function analyzeBody(source: string, visiblePaths?: readonly string[]): MarkdownSourceAnalysis {
+  const resolve = wikiLinkResolver(visiblePaths)
   const tags: string[] = []
   const outgoingPaths: AbsoluteFilePath[] = []
   const seenTags = new Set<string>()
@@ -44,15 +49,40 @@ export function analyzeMarkdownSource(source: string): MarkdownSourceAnalysis {
     }
 
     if (token.type === 'double_link') {
-      const path = parseAbsoluteFilePath(token.content)
-      if (path.ok && !seenPaths.has(path.value)) {
-        seenPaths.add(path.value)
-        outgoingPaths.push(path.value)
+      const { path, visible } = resolve(token.content)
+      if (path && (!visiblePaths || visible) && !seenPaths.has(path)) {
+        seenPaths.add(path)
+        outgoingPaths.push(path)
       }
     }
   }
 
   return { tags, outgoingPaths }
+}
+
+// Older saves copied body tags into frontmatter and saved link/tag columns before comments were supported.
+export function publicMarkdownFields(file: { content: string, tags: string | null, outgoing_links: string | null }) {
+  const { content, tags, outgoing_links } = file
+  if (!content.includes('%%'))
+    return { content, tags, outgoing_links }
+
+  const frontmatter = parseLeadingFrontmatter(content)
+  const body = stripObsidianComments(frontmatter.body)
+  const header = content.slice(0, frontmatter.bodyStart)
+  if (body === frontmatter.body && stripObsidianComments(header) === header)
+    return { content, tags, outgoing_links }
+
+  const visible = analyzeBody(body)
+  let headerSource = content
+  if (body !== frontmatter.body && frontmatter.tags?.length) {
+    const oldTags = new Set(analyzeBody(frontmatter.body).tags)
+    const visibleTags = new Set(visible.tags)
+    headerSource = frontmatter.replaceTags(frontmatter.tags.filter(tag => !oldTags.has(tag) || visibleTags.has(tag)))
+  }
+  const headerLength = headerSource.length - frontmatter.body.length
+  const clean = stripObsidianComments(headerSource.slice(0, headerLength)) + body
+  const readerTags = new Set([...(parseLeadingFrontmatter(clean).tags ?? []), ...visible.tags])
+  return { content: clean, tags: JSON.stringify([...readerTags]), outgoing_links: JSON.stringify(visible.outgoingPaths) }
 }
 
 const warningMessages: Record<MarkdownSourceWarning['code'], string> = {

@@ -1,3 +1,4 @@
+import { stripObsidianComments } from '@/lib/markdown/comments'
 import { stripMetaBlock } from '@/lib/services/markdown-parser'
 
 const FENCE_PATTERN = /^(?:```|~~~)/
@@ -56,7 +57,7 @@ export function getMarkdownPreviewLines(content: string | null | undefined, maxL
     return []
   }
 
-  const lines = stripMetaBlock(content)
+  const lines = stripObsidianComments(stripMetaBlock(content))
     .replace(/\r\n?/g, '\n')
     .split('\n')
 

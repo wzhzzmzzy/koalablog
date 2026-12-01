@@ -21,6 +21,7 @@ describe('settings database migration on SQLite', () => {
     const folder = join(directory, 'migrations')
     await mkdir(join(folder, 'meta'), { recursive: true })
     const journal = JSON.parse(await readFile('migrations/meta/_journal.json', 'utf8'))
+    const migrationCount = journal.entries.length
     journal.entries = journal.entries.slice(0, 3)
     await writeFile(join(folder, 'meta/_journal.json'), JSON.stringify(journal))
     for (const entry of journal.entries)
@@ -35,7 +36,7 @@ describe('settings database migration on SQLite', () => {
       await migrateArtifactSchema({} as Env)
       await migrate(db, { migrationsFolder: 'migrations' })
       const rows = await db.$client.execute('SELECT * FROM __drizzle_migrations')
-      expect(rows.rows).toHaveLength(4)
+      expect(rows.rows).toHaveLength(migrationCount)
       expect((await artifactSchemaStatus({} as Env)).columns).not.toContain('snapshotHtml')
     }
     finally {

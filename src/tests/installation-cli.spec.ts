@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 import { createClient } from '@libsql/client'
@@ -25,11 +25,32 @@ describe('installation initialization CLI', () => {
     })).rejects.toMatchObject({ code: 1 })
   })
 
+  it('preserves the existing site configuration when running the SQLite migration command', async () => {
+    for (const path of ['package.json', 'drizzle.config.ts', 'node_modules', 'migrations'])
+      await symlink(resolve(path), join(directory, path))
+    const config = JSON.stringify({ _KoalaConfig_: { _runtime: { ready: true }, pageConfig: { title: 'Keep this site' } } })
+    const configPath = join(directory, 'koala.config.json')
+    await writeFile(configPath, config)
+    const url = `file:${join(directory, 'site.db')}`
+    await run('pnpm', ['exec', 'cross-env', 'DATA_SOURCE=sqlite', 'pnpm', 'run', 'migration:sqlite'], {
+      cwd: directory,
+      env: { ...process.env, SQLITE_URL: url },
+    })
+    expect(await readFile(configPath, 'utf8')).toBe(config)
+    const db = createClient({ url })
+    try {
+      expect((await db.execute('SELECT siteId FROM admin_site WHERE id = 1')).rows[0].siteId).toMatch(/^[a-f0-9]{32}$/)
+    }
+    finally {
+      db.close()
+    }
+  }, 20000)
+
   it('initializes only the explicitly selected SQLite installation and preserves File revision and Source', async () => {
     const databasePath = join(directory, 'local.db')
     const configPath = join(directory, 'config.json')
     const client = createClient({ url: `file:${databasePath}` })
-    for (const migration of ['0000_init.sql', '0001_memo_source_remap.sql', '0002_user.sql'])
+    for (const migration of ['0000_init.sql', '0001_memo_source_remap.sql', '0002_user.sql', '0003_artifact_objects.sql', '0004_admin_files.sql'])
       await client.executeMultiple(await readFile(`migrations/${migration}`, 'utf8'))
     await client.execute({
       sql: 'INSERT INTO markdown(source,path,title,content,sourceHash,revision) VALUES(?,?,?,?,?,?)',

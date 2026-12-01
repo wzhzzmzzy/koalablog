@@ -7,11 +7,12 @@ import { createSession } from '@/lib/auth/session'
 import { GET, PUT } from '@/pages/api/sync/files/[id]'
 import baselineSchema from '../../migrations/0000_init.sql?raw'
 import userSchema from '../../migrations/0002_user.sql?raw'
+import adminSchema from '../../migrations/0004_admin_files.sql?raw'
 
 beforeEach(async () => {
-  for (const table of ['api_token', 'markdown_render', 'markdown', 'user', 'creation_template_catalog', 'oss_access', 'blob_storage'])
+  for (const table of ['admin_operation', 'admin_session', 'admin_site', 'api_token', 'markdown_render', 'markdown', 'user', 'creation_template_catalog', 'oss_access', 'blob_storage'])
     await env.DB.prepare(`DROP TABLE IF EXISTS ${table}`).run()
-  for (const migration of [baselineSchema, userSchema]) {
+  for (const migration of [baselineSchema, userSchema, adminSchema]) {
     for (const statement of migration.split('--> statement-breakpoint').map(value => value.trim()).filter(Boolean))
       await env.DB.prepare(statement).run()
   }

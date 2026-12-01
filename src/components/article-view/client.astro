@@ -3,6 +3,8 @@ import type { FileRecord } from '@/db/types'
 import { formatDate } from 'date-fns'
 import { MarkdownSource } from '@/db'
 import { getDisplayTitle } from '@/lib/files/display-title'
+import { stripObsidianComments } from '@/lib/markdown/comments'
+import { parseLeadingFrontmatter } from '@/lib/markdown/frontmatter'
 import { addHeadingIds, extractHeadings } from '@/lib/utils/heading-id'
 import Outline from './outline.svelte'
 
@@ -27,7 +29,7 @@ const headings = showOutline ? await extractHeadings(contentWithIds) : []
 ---
 
 <main class="article-main">
-  <article-client data-article={JSON.stringify(article)} data-active-paths={JSON.stringify(activePaths)} data-lang-set={langSet} data-show-outline={showOutline}>
+  <article-client data-source={stripObsidianComments(parseLeadingFrontmatter(article.content).body)} data-active-paths={JSON.stringify(activePaths)} data-lang-set={langSet} data-show-outline={showOutline}>
     <div class="article-header">
       <h2 style="position: relative; margin-top: 0;">
         { displayTitle }
@@ -59,7 +61,7 @@ class ArticleClient extends HTMLElement {
     this.articleEl = this.querySelector('#article')
     this.serverArticleEl = this.querySelector('#serverArticle')
 
-    const article = JSON.parse(this.dataset.article || '')
+    const source = this.dataset.source ?? ''
     const langSet = this.dataset.langSet?.split(',') || []
     const activePaths = JSON.parse(this.dataset.activePaths || '[]') as string[]
 
@@ -68,7 +70,7 @@ class ArticleClient extends HTMLElement {
       import('@/lib/utils/heading-id'),
     ])
 
-    const content = article ? (await mdModule.md({ langSet, allFilePaths: activePaths })).render(article?.content ?? '') : ''
+    const content = (await mdModule.md({ langSet, allFilePaths: activePaths })).render(source)
     const contentWithIds = await headingIdModule.addHeadingIds(content)
 
     this.serverArticleEl?.remove()

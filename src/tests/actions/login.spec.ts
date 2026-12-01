@@ -8,6 +8,7 @@ import { login, logout } from '@/actions/form/login'
 import { createUser, findUserByUsername } from '@/db/user'
 import { hashPassword, verifyPassword } from '@/lib/auth/password'
 import { SESSION_COOKIE_NAME } from '@/lib/auth/session'
+import adminSchema from '../../../migrations/0004_admin_files.sql?raw'
 
 const env = {} as Env
 
@@ -31,6 +32,7 @@ function useLoginDatabase() {
       );
       CREATE UNIQUE INDEX user_username_unique ON user (username);
     `)
+    await client.executeMultiple(adminSchema)
     client.close()
   })
 

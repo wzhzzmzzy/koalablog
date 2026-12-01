@@ -177,3 +177,12 @@ ul .task-list-item {
   color: var(--koala-catppuccin-green);
 }
 }
+
+.callout {
+  margin-block: 1em;
+  padding: .75em 1em;
+  border-inline-start: 3px solid currentColor;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.callout-title { font-weight: 650; }
+details.callout > summary { cursor: pointer; }

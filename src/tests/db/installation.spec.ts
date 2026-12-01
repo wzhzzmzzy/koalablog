@@ -11,6 +11,7 @@ import { countUsers, createUser, findApiTokenByHash } from '@/db/user'
 import { hashApiToken } from '@/lib/auth/api-token'
 import initSql from '../../../migrations/0000_init.sql?raw'
 import userSql from '../../../migrations/0002_user.sql?raw'
+import adminSql from '../../../migrations/0004_admin_files.sql?raw'
 
 const env = {} as Env
 let databasePath: string
@@ -28,7 +29,7 @@ beforeEach(async () => {
   databasePath = join(tmpdir(), `koala-installation-${randomUUID()}.db`)
   vi.stubEnv('SQLITE_URL', `file:${databasePath}`)
   const client = createClient({ url: `file:${databasePath}` })
-  await client.executeMultiple(`${initSql}\n${userSql}`)
+  await client.executeMultiple([initSql, userSql, adminSql].join('\n'))
   client.close()
 })
 
@@ -40,6 +41,17 @@ afterEach(async () => {
 describe('explicit existing-installation initialization', () => {
   it('leaves fresh sites to onboarding without writing a catalog or User', async () => {
     await expect(initializeExistingInstallation(env, storage(false))).rejects.toThrow('onboarding')
+    expect(await readTemplateCatalog(env)).toEqual({ status: 'absent' })
+    expect(await countUsers(env)).toBe(0)
+  })
+
+  it('reports a missing admin schema before changing legacy Users or the Catalog', async () => {
+    const db = createClient({ url: `file:${databasePath}` })
+    await db.execute('DROP TABLE admin_session')
+    db.close()
+    await expect(initializeExistingInstallation(env, storage(true, { adminKey: 'legacy-password' })))
+      .rejects
+      .toThrow('0004_admin_files.sql')
     expect(await readTemplateCatalog(env)).toEqual({ status: 'absent' })
     expect(await countUsers(env)).toBe(0)
   })
