@@ -1,5 +1,7 @@
 const { ItemView, Menu, Notice, setIcon } = require('obsidian')
 
+const { creationCandidates, readTemplates, selectTemplateByPrefix, TemplatePicker } = require('./templates.cjs')
+
 const TREE = 'koalablog-tree'
 const DROP_TYPE = 'application/x-koalablog-file'
 const nameOf = path => path.split('/').filter(Boolean).at(-1)
@@ -24,7 +26,7 @@ class FileTree extends ItemView {
   }
 
   getDisplayText() {
-    return '影子博客'
+    return 'koalablog'
   }
 
   getIcon() {
@@ -40,6 +42,7 @@ class FileTree extends ItemView {
       button.onclick = run
     }
     action('edit', '新建文章', () => this.create('/'))
+    action('layout-template', '从模板新建', () => this.chooseTemplate())
     action('refresh-cw', '刷新目录', () => this.refresh())
     this.dropOn(tools, '/')
     this.list = this.contentEl.createDiv({
@@ -162,7 +165,7 @@ class FileTree extends ItemView {
       cls: directory ? 'tree-item-self nav-folder-title is-clickable mod-collapsible' : 'tree-item-self nav-file-title tappable is-clickable',
       attr: {
         role: 'treeitem',
-        tabindex: this.list.querySelector('[role=treeitem]') ? '-1' : '0',
+        tabindex: entry.renderer === 'svelte' || this.list.querySelector('[role=treeitem]:not([aria-disabled=true])') ? '-1' : '0',
         title: entry.path,
       },
     })
@@ -172,16 +175,25 @@ class FileTree extends ItemView {
       setIcon(icon, 'right-triangle')
     }
     else {
-      this.files.set(row, entry)
       row.dataset.id = String(entry.id)
       row.toggleClass('is-active', entry.id === this.activeFile)
       const type = entry.renderer === 'svelte' ? 'Svelte' : 'Markdown'
       row.title = `${entry.path} · ${type} · ${entry.private ? '私密' : '公开'}`
       row.setAttribute('aria-label', row.title)
-      if (entry.renderer === 'svelte')
+      if (entry.renderer === 'svelte') {
+        row.removeClass('is-clickable', 'tappable')
+        row.setAttribute('aria-disabled', 'true')
+        row.title += ' · 请在网页编辑器中打开'
+        row.setAttribute('aria-label', row.title)
         setIcon(row.createDiv({ cls: 'tree-item-icon' }), 'braces')
+      }
+      else {
+        this.files.set(row, entry)
+      }
     }
     const title = row.createDiv({ cls: directory ? 'tree-item-inner nav-folder-title-content' : 'tree-item-inner nav-file-title-content', text: nameOf(entry.path) })
+    if (row.hasAttribute('aria-disabled'))
+      return
     row.onfocus = () => {
       const old = this.list.querySelector('[role=treeitem][tabindex="0"]')
       if (old && old !== row)
@@ -260,6 +272,13 @@ class FileTree extends ItemView {
     }
   }
 
+  updateRevision(file) {
+    const row = this.list?.querySelector(`[data-id="${file.id}"]`)
+    const entry = this.files.get(row)
+    if (entry?.path === file.path)
+      entry.revision = Math.max(entry.revision, file.revision)
+  }
+
   renameInTree(row, entry) {
     const siteId = this.siteId
     const load = this.loadId
@@ -304,7 +323,7 @@ class FileTree extends ItemView {
     const row = event.target
     if (row.getAttribute('role') !== 'treeitem')
       return
-    const rows = [...this.list.querySelectorAll('[role=treeitem]')].filter(el => !el.closest('[hidden]'))
+    const rows = [...this.list.querySelectorAll('[role=treeitem]:not([aria-disabled=true])')].filter(el => !el.closest('[hidden]'))
     const index = rows.indexOf(row)
     switch (event.key) {
       case 'ArrowDown':
@@ -317,7 +336,7 @@ class FileTree extends ItemView {
         if (row.getAttribute('aria-expanded') === 'false')
           row.click()
         else if (row.getAttribute('aria-expanded') === 'true')
-          row.nextElementSibling?.querySelector('[role=treeitem]')?.focus()
+          row.nextElementSibling?.querySelector('[role=treeitem]:not([aria-disabled=true])')?.focus()
         break
       case 'ArrowLeft':
         if (row.getAttribute('aria-expanded') === 'true')
@@ -364,29 +383,54 @@ class FileTree extends ItemView {
     }
   }
 
-  async create(prefix) {
-    if (!this.siteId || this.creating)
+  async chooseTemplate() {
+    const siteId = this.siteId
+    if (!siteId)
+      return
+    try {
+      const templates = (await readTemplates(this.plugin, siteId)).filter(template => template.renderer === 'markdown')
+      if (this.siteId !== siteId)
+        return
+      if (!templates.length) {
+        void new Notice('博客还没有 Markdown 模板。')
+        return
+      }
+      new TemplatePicker(this.app, templates, (template) => {
+        if (this.siteId === siteId)
+          void this.create(template.prefix, template)
+      }).open()
+    }
+    catch (error) {
+      void new Notice(error.message)
+    }
+  }
+
+  async create(prefix, selected) {
+    const siteId = this.siteId
+    if (!siteId || this.creating)
       return
     this.creating = true
     try {
-      if (prefix !== '/')
-        this.expanded.add(prefix)
-      const siteId = this.siteId
+      const template = selected || selectTemplateByPrefix(await readTemplates(this.plugin, siteId), prefix)
+      if (template?.renderer === 'svelte')
+        throw new Error('这个目录使用 Svelte 模板，请在网页编辑器中新建。')
       const known = new Set(Array.from(this.list.querySelectorAll('[data-id]'), row => row.dataset.path))
-      for (let number = 0; ; number++) {
-        const path = prefix + (number ? `未命名 ${number}` : '未命名')
-        if (known.has(path) && !this.plugin.creates.has(`${siteId}:${path}`))
+      for (const candidate of creationCandidates(prefix, template)) {
+        if (known.has(candidate.path) && !this.plugin.creates.has(`${siteId}:${prefix}`))
           continue
         try {
-          const leaf = await this.plugin.createFile(siteId, path)
+          for (let parent = directoryOf(candidate.path); parent !== '/'; parent = directoryOf(parent.slice(0, -1)))
+            this.expanded.add(parent)
+          const leaf = await this.plugin.createFile(siteId, prefix, candidate)
           leaf.view.editPath(leaf.view.inlineTitleEl?.getClientRects().length ? leaf.view.inlineTitleEl : leaf.view.titleEl)
-          break
+          return
         }
         catch (error) {
           if (error.code !== 'PATH_CONFLICT')
             throw error
         }
       }
+      throw new Error('生成的路径已被占用。可在博客模板的名称中使用 {{uniqueSuffix}} 自动编号。')
     }
     catch (error) {
       void new Notice(error.message)
