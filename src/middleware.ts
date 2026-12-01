@@ -1,11 +1,11 @@
 import { getActionContext } from 'astro:actions'
 import { defineMiddleware } from 'astro:middleware'
-import { ADMIN_CACHE_CONTROL } from './lib/admin/api'
 import { authInterceptor } from './lib/auth'
 // #if !CF_PAGES
 import { SQLiteBlobStorage } from './lib/blob-storage'
 // #endif
 import { globalConfig } from './lib/kv'
+import { LEGACY_SYNC_PREFIX } from './lib/sync/api'
 
 const AUTH_REQUIRED_SITE = [
   '/dashboard',
@@ -30,15 +30,16 @@ function checkOrigin(ctx: Parameters<Parameters<typeof defineMiddleware>[0]>[0])
 export const onRequest = defineMiddleware(async (ctx, next) => {
   const env = ctx.locals.runtime?.env || {}
   const pathname = ctx.url.pathname
-  if (pathname === '/api/v1/admin' || pathname.startsWith('/api/v1/admin/')) {
-    // #if !CF_PAGES
-    if (pathname.startsWith('/api/v1/admin/attachments/'))
-      ctx.locals.OSS = new SQLiteBlobStorage(env)
-    // #endif
-    const response = await next()
-    response.headers.set('Cache-Control', ADMIN_CACHE_CONTROL)
-    return response
+  // Route installed Obsidian clients through the same endpoints as new clients.
+  if (pathname.startsWith(LEGACY_SYNC_PREFIX) && ['GET', 'HEAD', 'POST', 'PUT', 'PATCH'].includes(ctx.request.method)) {
+    const resource = pathname.slice(LEGACY_SYNC_PREFIX.length)
+    if (/^(?:site\/?|files(?:\/[^/]+)?\/?|attachments\/.+)$/.test(resource)) {
+      const url = new URL(ctx.url)
+      url.pathname = `/api/sync/${resource}`
+      return ctx.rewrite(url)
+    }
   }
+
   const config = await globalConfig(env)
 
   ctx.locals.config = config
