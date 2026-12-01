@@ -219,6 +219,11 @@ async function network(t, kind, certs) {
         req.headers.authorization
         || req.headers['proxy-authorization'] !== `Basic ${Buffer.from('proxy-user:proxy-pass').toString('base64')}`
       ) {
+        // A rejecting client can reset the TLS socket before the 407 finishes flushing.
+        socket.on('error', (error) => {
+          if (error.code !== 'ECONNRESET')
+            throw error
+        })
         return socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n')
       }
       const [host, requestedPort] = req.url.split(':')
