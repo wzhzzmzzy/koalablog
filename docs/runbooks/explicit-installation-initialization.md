@@ -51,6 +51,12 @@ pnpm run installation:initialize --d1 --config /absolute/path/to/upgrade.toml --
 
 `--remote` enables configured remote bindings; it does not convert unmarked bindings to remote resources. Verify both resource IDs and both flags before running, and never mix a remote DB with a local KV or vice versa. Credentials stay in Wrangler/environment configuration, not in source control. Confirm the resulting Users and Catalog against the same remote resources before deploying. No remote initialization or deployment is performed as part of the test suite.
 
+## Obsidian site identity
+
+Shadow blog adds no database migration. Initialize an existing site with the matching DB and configuration using the commands above. The initializer records a site ID in the existing runtime configuration and preserves it on repeat runs. New sites get an ID during onboarding.
+
+Keep the existing ID when moving the same live installation. For an independent copy, a database replacement, or a restore to an earlier revision, stop administrative writes and pass `--rotate-site-id` to the same initializer before enabling writes. For Cloudflare deployments, wait for the new KV value to propagate before putting the changed binding back into service. Reconnect Obsidian after verifying the new site identity. Old tabs and requests remain bound to their original ID.
+
 ## Authentication and write safety
 
 Authentication lookups are reused only within the same Request and environment. Bearer verification and Session lookup remain separate: an API-only guard never accepts a cached Cookie identity after a missing or invalid API Token. A new Request revalidates credentials, so revocation is not hidden by a process-wide user/token cache. Owner restrictions, same-origin Cookie checks, and File revision CAS are unchanged.

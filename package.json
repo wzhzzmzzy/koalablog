@@ -91,6 +91,8 @@
     "magic-string": "0.30.17",
     "markdown-it": "^14.3.3",
     "markdown-it-container": "^4.0.0",
+    "markdown-it-footnote": "^4.0.0",
+    "markdown-it-mark": "^4.0.0",
     "node-html-parser": "^7.0.1",
     "ofetch": "^1.4.1",
     "shiki": "^3.2.2",

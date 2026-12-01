@@ -119,9 +119,11 @@ export const byPrefix = defineAction({
       // never broaden their visibility when the visitor happens to be an Owner.
       await authInterceptor(ctx)
       const viewerId = ctx.locals.session.userId
+      const { publicMarkdownFields } = await import('@/lib/files/analysis')
       const files = await readByPrefix(ctx.locals.runtime?.env, prefix, undefined, 'public')
       return files.map(file => ({
         ...file,
+        ...(file.renderer === RENDERER_MODE.Markdown ? publicMarkdownFields(file) : {}),
         // Incoming references can originate in private Files.
         incoming_links: null,
         userId: null,

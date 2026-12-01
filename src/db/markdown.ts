@@ -65,7 +65,7 @@ export class FileInputError extends Error {
   }
 }
 
-function requiredPath(input: string): AbsoluteFilePath {
+export function requiredPath(input: string): AbsoluteFilePath {
   const parsed = parseAbsoluteFilePath(input)
   if (!parsed.ok)
     throw new FileInputError('invalid_path', `Invalid File Path: ${parsed.error.code}`)

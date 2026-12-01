@@ -2,6 +2,7 @@ import type { APIContext } from 'astro'
 import { MarkdownSource } from '@/db'
 import { readAllPublic } from '@/db/markdown'
 import { getDisplayTitle } from '@/lib/files/display-title'
+import { stripObsidianComments } from '@/lib/markdown/comments'
 import { parseLeadingFrontmatter } from '@/lib/markdown/frontmatter'
 
 function inlineText(value: string): string {
@@ -35,7 +36,7 @@ export async function retrieveLlms(ctx: APIContext, format: 'index' | 'full'): P
 
       const body = file.renderer === 'svelte'
         ? '*This Svelte page has no Markdown body. Visit the source URL to view it.*'
-        : parseLeadingFrontmatter(file.content).body
+        : stripObsidianComments(parseLeadingFrontmatter(file.content).body)
       return `### ${title}\n\nSource: ${url}\n\n${body}`
     })
     sections.push(entries.join(format === 'index' ? '\n' : '\n\n---\n\n'))

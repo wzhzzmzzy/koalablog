@@ -9,6 +9,7 @@ import { initializeExistingInstallation } from '@/db/installation'
 import { readTemplateCatalog, replaceTemplateCatalog } from '@/db/template-catalog'
 import { countUsers, createUser, findApiTokenByHash } from '@/db/user'
 import { hashApiToken } from '@/lib/auth/api-token'
+import { globalConfig } from '@/lib/kv'
 import initSql from '../../../migrations/0000_init.sql?raw'
 import userSql from '../../../migrations/0002_user.sql?raw'
 
@@ -47,6 +48,8 @@ describe('explicit existing-installation initialization', () => {
   it('migrates an existing legacy site only when explicitly invoked and can be repeated', async () => {
     const configStorage = storage(true, { adminKey: 'legacy-password', bearerToken: 'legacy-token' })
     await initializeExistingInstallation(env, configStorage)
+    const { siteId } = (await globalConfig(env, configStorage))._runtime
+    expect(siteId).toMatch(/^[0-9a-f-]{36}$/)
     const catalog = await readTemplateCatalog(env)
     expect(catalog.status).toBe('ready')
     expect(await countUsers(env)).toBe(1)
@@ -54,6 +57,9 @@ describe('explicit existing-installation initialization', () => {
     await initializeExistingInstallation(env, configStorage)
     expect(await countUsers(env)).toBe(1)
     expect(await readTemplateCatalog(env)).toEqual(catalog)
+    expect((await globalConfig(env, configStorage))._runtime.siteId).toBe(siteId)
+    await initializeExistingInstallation(env, configStorage, true)
+    expect((await globalConfig(env, configStorage))._runtime.siteId).not.toBe(siteId)
   })
 
   it('preserves an intentionally empty catalog and existing Users', async () => {

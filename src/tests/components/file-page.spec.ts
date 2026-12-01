@@ -1,4 +1,5 @@
 import { experimental_AstroContainer as AstroContainer } from 'astro/container'
+import { parse } from 'node-html-parser'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import FilePage from '@/components/article-view/FilePage.astro'
 import { MarkdownSource } from '@/db'
@@ -96,6 +97,46 @@ describe('shared File page shell', () => {
 
     expect(mocks.readActivePaths).toHaveBeenCalledTimes(matrix.length)
     expect(mocks.renderIt).toHaveBeenCalledTimes(matrix.length)
+  })
+
+  it('sends only reader Markdown for client highlighting of long articles', async () => {
+    const { renderIt, highlightArticleBody } = await vi.importActual<typeof import('@/lib/markdown/render-it')>('@/lib/markdown/render-it')
+    mocks.renderIt.mockImplementationOnce(renderIt)
+    const content = [
+      '---',
+      'internal: unpublished-frontmatter',
+      '---',
+      '',
+      '---',
+      'reader: visible body paragraph',
+      '---',
+      '',
+      '%%unpublished-comment%%',
+      '',
+      '`%%literal-code%%`',
+      '',
+      'Paragraph. '.repeat(100),
+    ].join('\n')
+    const container = await AstroContainer.create()
+    const html = await container.renderToString(FilePage, {
+      locals: locals(),
+      props: { article: article({ content }) },
+      request: new Request('https://koala.test/page/koala'),
+    })
+
+    expect(html).not.toContain('unpublished-frontmatter')
+    expect(html).not.toContain('unpublished-comment')
+    const page = parse(html)
+    const readerSource = page.querySelector('article-client')?.getAttribute('data-source')
+    expect(readerSource).toContain('---\nreader: visible body paragraph\n---')
+    expect(readerSource).toContain('`%%literal-code%%`')
+    const serverBody = page.querySelector('#serverArticle')?.textContent
+    expect(serverBody).toContain('reader: visible body paragraph')
+    expect(serverBody).toContain('%%literal-code%%')
+
+    const highlightedBody = parse(await highlightArticleBody(readerSource!, {}))
+    expect(highlightedBody.textContent).toContain('reader: visible body paragraph')
+    expect(highlightedBody.querySelector('code')?.textContent).toBe('%%literal-code%%')
   })
 
   it('renders a current Svelte Artifact as a loading shell with no static body without reading Markdown Source', async () => {
