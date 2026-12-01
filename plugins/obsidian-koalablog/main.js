@@ -92,8 +92,8 @@ module.exports = class Koalablog extends Plugin {
       }),
     )
     this.addSettingTab(new BlogSettings(this))
-    this.addRibbonIcon('cloud', '打开影子博客', () => this.showTree())
-    this.addCommand({ id: 'open-tree', name: '打开影子博客目录', callback: () => this.showTree() })
+    this.addRibbonIcon('cloud', '打开 koalablog', () => this.showTree())
+    this.addCommand({ id: 'open-tree', name: '打开 koalablog 目录', callback: () => this.showTree() })
   }
 
   async connect(config) {
@@ -115,7 +115,7 @@ module.exports = class Koalablog extends Plugin {
         || !data.capabilities?.includes('files')
         || !data.capabilities.includes('site-bound-writes')
       ) {
-        throw new Error('站点尚未支持影子博客文件接口。')
+        throw new Error('站点尚未支持 koalablog 文件接口。')
       }
       if (config.siteId && data.siteId !== config.siteId)
         throw new Error('站点标识已改变，请重新核对连接设置。')
@@ -204,6 +204,17 @@ module.exports = class Koalablog extends Plugin {
     return Promise.all(this.app.workspace.getLeavesOfType(TREE).map(leaf => leaf.view.refresh?.()))
   }
 
+  async updateTreeFile(siteId, before, after) {
+    for (const leaf of this.app.workspace.getLeavesOfType(TREE)) {
+      const tree = leaf.view
+      if (tree.siteId !== siteId)
+        continue
+      if (before.path !== after.path)
+        await tree.refresh()
+      else tree.updateRevision(after)
+    }
+  }
+
   findNote(key) {
     return this.app.workspace.getLeavesOfType(NOTE).find((leaf) => {
       const { state } = leaf.getViewState()
@@ -234,14 +245,14 @@ module.exports = class Koalablog extends Plugin {
     }
   }
 
-  async createFile(siteId, path) {
-    const key = `${siteId}:${path}`
+  async createFile(siteId, prefix, candidate) {
+    const key = `${siteId}:${prefix}`
     const route = '/api/sync/files'
     const state = this.creates.get(key)
     if (state === 'sending')
       throw new Error('同一路径正在提交。')
-    if (state === 'unknown') {
-      const { status } = await this.requestFor(siteId, `${route}?${new URLSearchParams({ path })}`)
+    if (state) {
+      const { status } = await this.requestFor(siteId, `${route}?${new URLSearchParams({ path: state.path })}`)
       if (status === 200) {
         this.creates.delete(key)
         await this.refreshTree()
@@ -258,7 +269,7 @@ module.exports = class Koalablog extends Plugin {
     try {
       const { status, data } = await this.requestFor(siteId, route, {
         method: 'POST',
-        json: { renderer: 'markdown', content: '', path },
+        json: candidate,
       })
       if (status === 201 && data?.file?.id) {
         this.creates.delete(key)
@@ -266,7 +277,7 @@ module.exports = class Koalablog extends Plugin {
         return this.openFile(siteId, data.file.id)
       }
       if (status >= 500 || [408, 429].includes(status) || status === 201) {
-        this.creates.set(key, 'unknown')
+        this.creates.set(key, { path: candidate.path })
         throw new Error('新建结果待确认。再次确认会先检查原路径。')
       }
       if (status === 409 && data?.error === 'path_conflict')
@@ -274,8 +285,8 @@ module.exports = class Koalablog extends Plugin {
       throw responseError(status)
     }
     catch (error) {
-      if (['CONNECTION_FAILED', 'TIMEOUT', 'ABORTED', 'INVALID_RESPONSE', 'UNSAFE_REDIRECT'].includes(error.code))
-        this.creates.set(key, 'unknown')
+      if (this.creates.get(key) === 'sending' && ['CONNECTION_FAILED', 'TIMEOUT', 'ABORTED', 'INVALID_RESPONSE', 'UNSAFE_REDIRECT'].includes(error.code))
+        this.creates.set(key, { path: candidate.path })
       throw error
     }
     finally {

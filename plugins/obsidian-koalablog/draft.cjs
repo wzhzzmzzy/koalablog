@@ -13,12 +13,12 @@ class RemoteDraft {
 
   async save(request, newPath) {
     if (this.busy || this.conflict)
-      return
+      return false
     if (this.pending)
       throw new Error('请先对照远端，核对此前的保存结果。')
     const moving = newPath !== undefined
     if (moving ? newPath === this.file.path : !this.dirty)
-      return
+      return false
     const json = moving
       ? { baseRevision: this.file.revision, path: newPath }
       : { baseRevision: this.file.revision, content: this.text }
@@ -32,7 +32,7 @@ class RemoteDraft {
         if (!moving && this.text === json.content)
           this.text = file.content
         this.pending = null
-        return
+        return true
       }
       if (status >= 400 && status < 500 && ![408, 429].includes(status)) {
         this.pending = null

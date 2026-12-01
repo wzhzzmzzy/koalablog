@@ -1,25 +1,18 @@
 import type { D1Database } from '@cloudflare/workers-types'
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1'
 import { drizzle as drizzleSqlite } from 'drizzle-orm/libsql'
+import { MarkdownSource } from '@/lib/files/source'
 import * as schema from './schema'
+
+export { getSourceFromPath, MarkdownSource } from '@/lib/files/source'
 
 export function getDataSource(env?: Env) {
   return import.meta.env.DATA_SOURCE || env?.DATA_SOURCE || 'd1'
 }
 
-export enum MarkdownSource {
-  Post = 10,
-  Memo = 30,
-}
-
 export const MarkdownSourceMap = {
   posts: MarkdownSource.Post,
   memos: MarkdownSource.Memo,
-}
-
-export function getSourceFromPath(path: string): MarkdownSource {
-  const relativePath = path.startsWith('/') ? path.slice(1) : path
-  return relativePath.startsWith('post/') ? MarkdownSource.Post : MarkdownSource.Memo
 }
 
 export function getMarkdownSourceKey(source: MarkdownSource) {

@@ -158,6 +158,13 @@ class RemoteNote extends MarkdownView {
     if (!this.saveEl)
       return
     const d = this.draft
+    const busy = Boolean(d?.busy)
+    if (this.saveEl.hasClass('koala-loading') !== busy) {
+      this.saveEl.toggleClass('koala-loading', busy)
+      setIcon(this.saveEl, busy ? 'loader-circle' : 'save')
+    }
+    this.saveEl.disabled = !d || busy
+    this.saveEl.setAttribute('aria-busy', String(busy))
     const status = d?.busy
       ? '提交中'
       : d?.pending
@@ -173,29 +180,43 @@ class RemoteNote extends MarkdownView {
       this.plugin.statusEl.setText(label || '')
   }
 
-  async run(operation) {
+  async submit(newPath) {
+    if (newPath === undefined && this.pathCommit && !(await this.pathCommit))
+      return false
     const d = this.draft
     if (!d || d.busy)
       return false
     this.capture()
     this.message = ''
     const key = this.key
-    const revision = d.file.revision
+    const siteId = this.siteId
+    const before = d.file
     const sent = d.text
     try {
-      const result = operation(d)
+      if (d.conflict)
+        throw new Error('请先对照远端版本。')
+      const result = d.save(this.request, newPath)
       this.update()
-      await result
+      const submitted = await result
       const live = this.plugin.findNote(key)?.view
       if (live?.draft === d) {
         const text = live.getViewData()
         if (text === sent && text !== d.text)
           live.setViewData(d.text, false)
         else d.text = text
-        live.refreshTitle()
+        if (before.path !== d.file.path)
+          live.refreshTitle()
       }
-      if (d.file.revision !== revision)
-        await this.plugin.refreshTree()
+      if (submitted) {
+        if (newPath !== undefined)
+          void new Notice(`路径已保存 · ${d.file.path}`)
+        else
+          void new Notice(d.dirty ? '已保存到远端，后续编辑仍未保存。' : `已保存到远端 · ${d.file.path}`)
+        await this.plugin.updateTreeFile(siteId, before, d.file)
+      }
+      else if (newPath === undefined) {
+        void new Notice('没有需要保存的修改。')
+      }
       return true
     }
     catch (e) {
@@ -208,16 +229,6 @@ class RemoteNote extends MarkdownView {
     finally {
       this.plugin.findNote(key)?.view.update()
     }
-  }
-
-  async submit(newPath) {
-    if (newPath === undefined && this.pathCommit && !(await this.pathCommit))
-      return false
-    return this.run((d) => {
-      if (d.conflict)
-        throw new Error('请先对照远端版本。')
-      return d.save(this.request, newPath)
-    })
   }
 
   editPath(el = this.titleEl) {
@@ -358,6 +369,7 @@ class RemoteNote extends MarkdownView {
           void new Notice('编辑稿或提交状态已有变化，请重新核对。')
           return this.compare()
         }
+        void this.plugin.updateTreeFile(this.siteId, d.file, remote)
         d.file = remote
         d.pending = null
         d.conflict = false

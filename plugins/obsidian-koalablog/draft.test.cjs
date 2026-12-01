@@ -35,9 +35,9 @@ test('发送中多次保存只有一个请求，回执保留后来输入的字',
   }
   const first = draft.save(request)
   draft.text = '第二稿'
-  await draft.save(request)
+  assert.equal(await draft.save(request), false)
   resolve()
-  await first
+  assert.equal(await first, true)
   assert.equal(requests, 1)
   assert.equal(draft.file.content, '第一稿')
   assert.equal(draft.text, '第二稿')

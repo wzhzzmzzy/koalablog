@@ -15,3 +15,5 @@
 .koala-comparison-heading { display: flex; align-items: center; justify-content: space-between; }
 .koala-comparison pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .koala-comparison button:not(.clickable-icon) { margin-block-end: var(--size-4-2); }
+.koala-tree [aria-disabled="true"] { color: var(--text-faint); cursor: default; }
+.koala-tree [aria-disabled="true"]:hover { color: var(--text-faint); background: transparent; }
