@@ -9,9 +9,9 @@ import { initializeExistingInstallation } from '@/db/installation'
 import { readTemplateCatalog, replaceTemplateCatalog } from '@/db/template-catalog'
 import { countUsers, createUser, findApiTokenByHash } from '@/db/user'
 import { hashApiToken } from '@/lib/auth/api-token'
+import { globalConfig } from '@/lib/kv'
 import initSql from '../../../migrations/0000_init.sql?raw'
 import userSql from '../../../migrations/0002_user.sql?raw'
-import adminSql from '../../../migrations/0004_admin_files.sql?raw'
 
 const env = {} as Env
 let databasePath: string
@@ -29,7 +29,7 @@ beforeEach(async () => {
   databasePath = join(tmpdir(), `koala-installation-${randomUUID()}.db`)
   vi.stubEnv('SQLITE_URL', `file:${databasePath}`)
   const client = createClient({ url: `file:${databasePath}` })
-  await client.executeMultiple([initSql, userSql, adminSql].join('\n'))
+  await client.executeMultiple(`${initSql}\n${userSql}`)
   client.close()
 })
 
@@ -45,20 +45,11 @@ describe('explicit existing-installation initialization', () => {
     expect(await countUsers(env)).toBe(0)
   })
 
-  it('reports a missing admin schema before changing legacy Users or the Catalog', async () => {
-    const db = createClient({ url: `file:${databasePath}` })
-    await db.execute('DROP TABLE admin_session')
-    db.close()
-    await expect(initializeExistingInstallation(env, storage(true, { adminKey: 'legacy-password' })))
-      .rejects
-      .toThrow('0004_admin_files.sql')
-    expect(await readTemplateCatalog(env)).toEqual({ status: 'absent' })
-    expect(await countUsers(env)).toBe(0)
-  })
-
   it('migrates an existing legacy site only when explicitly invoked and can be repeated', async () => {
     const configStorage = storage(true, { adminKey: 'legacy-password', bearerToken: 'legacy-token' })
     await initializeExistingInstallation(env, configStorage)
+    const { siteId } = (await globalConfig(env, configStorage))._runtime
+    expect(siteId).toMatch(/^[0-9a-f-]{36}$/)
     const catalog = await readTemplateCatalog(env)
     expect(catalog.status).toBe('ready')
     expect(await countUsers(env)).toBe(1)
@@ -66,6 +57,9 @@ describe('explicit existing-installation initialization', () => {
     await initializeExistingInstallation(env, configStorage)
     expect(await countUsers(env)).toBe(1)
     expect(await readTemplateCatalog(env)).toEqual(catalog)
+    expect((await globalConfig(env, configStorage))._runtime.siteId).toBe(siteId)
+    await initializeExistingInstallation(env, configStorage, true)
+    expect((await globalConfig(env, configStorage))._runtime.siteId).not.toBe(siteId)
   })
 
   it('preserves an intentionally empty catalog and existing Users', async () => {

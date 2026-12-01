@@ -8,13 +8,7 @@ The initializer creates only an absent default Catalog, preserves an existing or
 
 ## SQLite
 
-For a database already managed by Drizzle, apply the schema migrations with the existing database selected. The migration command preserves the site configuration. Keep `sqlite:init` for a disposable development installation.
-
-```sh
-DATA_SOURCE=sqlite SQLITE_URL=file:/absolute/path/to/existing.db pnpm run migration:sqlite
-```
-
-Then select the same database and its configuration explicitly for the initializer. It checks for the three admin tables and the saved site identity before changing installation data.
+Select both the existing database and its configuration explicitly. The command does not infer a default installation or load `.env` for these paths:
 
 ```sh
 SQLITE_URL=file:/absolute/path/to/existing.db \
@@ -27,31 +21,6 @@ The two paths must name the same installation. Do not replace an existing config
 ## Cloudflare D1 and KV
 
 Use a dedicated Wrangler configuration selecting the intended `DB` and `KOALA` bindings. Apply the appropriate D1 schema migrations first. The command uses Wrangler's binding proxy from a local Node process, not a public administrative HTTP endpoint.
-
-### Upgrade an existing D1 site created by web onboarding
-
-Older web onboarding created the tables directly. Some of these sites have no Wrangler migration history, or a history containing only the separate Artifact upgrade. The following path applies to a working site with the complete `0000` through `0003` schema and data changes, before `0004_admin_files.sql`. Use its verified backup and a local D1 copy first.
-
-Confirm the existing database contains `markdown` with `userId`, `user`, `api_token`, `creation_template_catalog`, `oss_access`, `blob_storage`, and `markdown_render` with `javascriptKey` and `cssKey` and without `snapshotHtml`. Earlier data migrations should have remapped legacy `markdown.source` values 20, 31 and 99 and upgraded Artifact schema version 1. All three new tables (`admin_site`, `admin_session`, `admin_operation`) should be absent before a first application. A partial admin schema requires inspection against the backup.
-
-Place a dedicated Wrangler configuration next to the repository's `migrations/` directory. Copy the binding and database identity for this installation, preserve its migrations table setting if customized, and add both lines to **that D1 binding**.
-
-```toml
-migrations_dir = "migrations"
-migrations_pattern = "migrations/0004_admin_files.sql"
-```
-
-With the project's pinned Wrangler, review the list before applying to the local copy. For a copy stored outside the default local state directory, use the same `--persist-to` path in each command.
-
-```sh
-pnpm exec wrangler d1 migrations list DB --config ./upgrade.toml --local
-pnpm exec wrangler d1 migrations apply DB --config ./upgrade.toml --local
-pnpm exec wrangler d1 migrations list DB --config ./upgrade.toml --local
-```
-
-The first list should contain only `0004_admin_files.sql`. After applying, the filtered list should be empty. Wrangler records precisely that filename in the selected database. Check the existing article and account counts, a known article's ID, visibility, revision and content, and the new identity from `SELECT siteId FROM admin_site WHERE id = 1`. A repeat application preserves it. During the maintenance window, select the backed-up production binding and use `--remote` in place of `--local` for the same reviewed commands. Keep the earlier untracked migrations out of future upgrade batches until their history has been verified. Use the ordinary complete migration sequence on new installations.
-
-### Run the data initializer
 
 For local emulated bindings:
 
@@ -81,6 +50,12 @@ pnpm run installation:initialize --d1 --config /absolute/path/to/upgrade.toml --
 ```
 
 `--remote` enables configured remote bindings; it does not convert unmarked bindings to remote resources. Verify both resource IDs and both flags before running, and never mix a remote DB with a local KV or vice versa. Credentials stay in Wrangler/environment configuration, not in source control. Confirm the resulting Users and Catalog against the same remote resources before deploying. No remote initialization or deployment is performed as part of the test suite.
+
+## Obsidian site identity
+
+Shadow blog adds no database migration. Initialize an existing site with the matching DB and configuration using the commands above. The initializer records a site ID in the existing runtime configuration and preserves it on repeat runs. New sites get an ID during onboarding.
+
+Keep the existing ID when moving the same live installation. For an independent copy, a database replacement, or a restore to an earlier revision, stop administrative writes and pass `--rotate-site-id` to the same initializer before enabling writes. For Cloudflare deployments, wait for the new KV value to propagate before putting the changed binding back into service. Reconnect Obsidian after verifying the new site identity. Old tabs and requests remain bound to their original ID.
 
 ## Authentication and write safety
 

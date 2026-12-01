@@ -72,7 +72,7 @@ export function requiredPath(input: string): AbsoluteFilePath {
   return parsed.value
 }
 
-export async function prepareFileValues(path: AbsoluteFilePath, renderer: RendererMode, content: string) {
+async function baseValues(path: AbsoluteFilePath, renderer: RendererMode, content: string) {
   const prepared = renderer === RENDERER_MODE.Markdown
     ? (await import('@/lib/files/analysis')).prepareMarkdownSource(content)
     : { content, tags: [], outgoingPaths: [], warnings: [] }
@@ -92,7 +92,7 @@ export async function prepareFileValues(path: AbsoluteFilePath, renderer: Render
 
 async function insertValues(input: BatchFileInput) {
   const path = requiredPath(input.path)
-  const prepared = await prepareFileValues(path, input.renderer, input.content)
+  const prepared = await baseValues(path, input.renderer, input.content)
   return {
     ...prepared.values,
     source: classifySource(path),
@@ -107,7 +107,7 @@ async function insertValues(input: BatchFileInput) {
 async function replaceRendererFile(
   env: Env,
   input: SaveFileInput,
-  values: Awaited<ReturnType<typeof prepareFileValues>>['values'] & { private: boolean, updatedAt: Date },
+  values: Awaited<ReturnType<typeof baseValues>>['values'] & { private: boolean, updatedAt: Date },
   warnings: PreparedMarkdownSource['warnings'],
   ownerScoped: boolean,
 ): Promise<SaveFileResult> {
@@ -169,7 +169,7 @@ export async function batchAdd(env: Env, files: BatchFileInput[]) {
 
 async function saveSourceFile(env: Env, input: SaveFileInput, ownerScoped: boolean): Promise<SaveFileResult> {
   const path = requiredPath(input.path)
-  const prepared = await prepareFileValues(path, input.renderer, input.content)
+  const prepared = await baseValues(path, input.renderer, input.content)
   const values = {
     ...prepared.values,
     private: input.private,

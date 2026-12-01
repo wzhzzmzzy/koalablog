@@ -68,14 +68,14 @@ function createTransport({
 
   async function request(
     path,
-    { method = 'GET', json, body, contentType, responseType = 'json', operationId, signal } = {},
+    { method = 'GET', json, body, contentType, responseType = 'json', siteId, signal } = {},
   ) {
     if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\'))
       throw failure('INVALID_PATH', '请求路径必须位于已绑定站点。')
     let target = new URL(path, site)
     const headers = { authorization: `Bearer ${token}` }
-    if (operationId)
-      headers['idempotency-key'] = operationId
+    if (siteId)
+      headers['x-koala-site-id'] = siteId
     if (json !== undefined) {
       body = JSON.stringify(json)
       contentType = 'application/json'

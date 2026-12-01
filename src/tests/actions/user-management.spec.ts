@@ -8,7 +8,6 @@ import { createApiToken as createApiTokenAction, createUser as createUserAction,
 import { createApiToken, createUser, findApiTokenByHash, findUserByUsername } from '@/db/user'
 import { hashApiToken } from '@/lib/auth/api-token'
 import { hashPassword, verifyPassword } from '@/lib/auth/password'
-import adminSchema from '../../../migrations/0004_admin_files.sql?raw'
 
 vi.mock('@/lib/auth', () => ({
   authInterceptor: async (ctx: any) => {
@@ -47,7 +46,6 @@ function useManagementDatabase() {
       );
       CREATE UNIQUE INDEX api_token_hash_unique ON api_token (tokenHash);
     `)
-    await client.executeMultiple(adminSchema)
     client.close()
   })
 

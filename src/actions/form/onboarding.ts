@@ -51,6 +51,7 @@ export const onboarding = defineAction({
       },
       _runtime: {
         ready: true,
+        siteId: crypto.randomUUID(),
       },
     })
   },

@@ -65,7 +65,7 @@ else {
       await client.request(`${directory}/7`, {
         method: 'PUT',
         json: { baseRevision: 1, content: '更改' },
-        operationId: 'save-1',
+        siteId: 'expected-site',
       })
       await client.request(picture, { method: 'PUT', body: bytes, contentType: 'image/png' })
       const read = await client.request(picture, { responseType: 'bytes' })
@@ -80,7 +80,7 @@ else {
           ['GET', picture],
         ],
       )
-      assert.equal(fixture.requests[1].headers['idempotency-key'], 'save-1')
+      assert.equal(fixture.requests[1].headers['x-koala-site-id'], 'expected-site')
       assert.deepEqual(JSON.parse(fixture.requests[1].body), { baseRevision: 1, content: '更改' })
       assert.equal(fixture.requests[2].headers['content-type'], 'image/png')
       assert.ok(
@@ -101,9 +101,9 @@ else {
       await assert.rejects(client.request('/redirect'), { code: 'UNSAFE_REDIRECT' })
       await assert.rejects(client.request('/redirect', { method: 'PUT', json: {} }), { code: 'UNSAFE_REDIRECT' })
       assert.ok(!fixture.targets.includes('other.invalid'))
-      const lostReceipt = { method: 'PUT', json: { baseRevision: 1 }, operationId: 'lost-ack' }
+      const lostReceipt = { method: 'PUT', json: { baseRevision: 1 }, siteId: 'lost-ack' }
       await assert.rejects(client.request('/lost-receipt', lostReceipt), { code: 'CONNECTION_FAILED' })
-      assert.equal(fixture.requests.filter(r => r.headers['idempotency-key'] === 'lost-ack').length, 1)
+      assert.equal(fixture.requests.filter(r => r.headers['x-koala-site-id'] === 'lost-ack').length, 1)
 
       await fixture.stopProxy()
       const count = fixture.requests.length

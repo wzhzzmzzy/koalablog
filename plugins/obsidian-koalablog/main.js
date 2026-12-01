@@ -1,4 +1,3 @@
-const { randomUUID } = require('node:crypto')
 const { Notice, Plugin, PluginSettingTab, Setting } = require('obsidian')
 const { NOTE, RemoteNote } = require('./note.cjs')
 const { createTransport, DEFAULT_PROXY_URL } = require('./transport.cjs')
@@ -106,7 +105,7 @@ module.exports = class Koalablog extends Plugin {
         data?.protocolVersion !== 1
         || !data.siteId
         || !data.capabilities?.includes('files')
-        || !data.capabilities.includes('operations')
+        || !data.capabilities.includes('site-bound-writes')
       ) {
         throw new Error('站点尚未支持影子博客文件接口。')
       }
@@ -134,14 +133,14 @@ module.exports = class Koalablog extends Plugin {
 
   async configure(values) {
     const config = { ...values }
-    if (config.siteUrl !== this.config.siteUrl)
-      config.siteId = ''
+    config.siteId = ''
     const client = await this.connect(config)
     const switching = this.config.siteId !== client.siteId || config.tokenSecret !== this.config.tokenSecret
     try {
       if (
         switching
-        && (this.creates.size || [...this.drafts.values()].some(d => d.dirty || d.pending || d.busy || d.conflict))
+        && ([...this.creates.values()].includes('sending')
+          || [...this.drafts.values()].some(d => d.dirty || d.pending || d.busy || d.conflict))
       ) {
         throw new Error('当前站点仍有编辑稿或待确认提交，请先保存或对账。')
       }
@@ -160,6 +159,7 @@ module.exports = class Koalablog extends Plugin {
     if (switching) {
       for (const leaf of this.app.workspace.getLeavesOfType(NOTE)) leaf.detach()
       this.drafts.clear()
+      this.creates.clear()
     }
     await this.refreshTree()
   }
@@ -168,7 +168,11 @@ module.exports = class Koalablog extends Plugin {
     const client = await this.connection()
     if (client.siteId !== siteId)
       throw new Error('当前站点已切换，请重新打开目录。')
-    return client.request(route, options)
+    const path = route.replace(/^\/api\/sync\/attachments\//, '/api/v1/admin/attachments/')
+    const result = await client.request(path, { ...options, siteId })
+    if (result.status === 409 && result.data?.error === 'site_mismatch')
+      throw Object.assign(new Error('站点标识已改变，请重新测试并保存连接。'), { code: 'SITE_MISMATCH' })
+    return result
   }
 
   async readFile(siteId, id) {
@@ -225,40 +229,88 @@ module.exports = class Koalablog extends Plugin {
 
   async createFile(siteId, path) {
     const key = `${siteId}:${path}`
-    const operationId = this.creates.get(key) || randomUUID()
-    this.creates.set(key, operationId)
-    const { status, data } = await this.requestFor(siteId, '/api/v1/admin/files', {
-      method: 'POST',
-      operationId,
-      json: { renderer: 'markdown', content: '', path },
-    })
-    if (status === 200 && data?.operationId === operationId && data.file?.id) {
-      this.creates.delete(key)
-      await this.refreshTree()
-      return this.openFile(siteId, data.file.id)
+    const route = '/api/v1/admin/files'
+    const state = this.creates.get(key)
+    if (state === 'sending')
+      throw new Error('同一路径正在提交。')
+    if (state === 'unknown') {
+      const { status } = await this.requestFor(siteId, `${route}?${new URLSearchParams({ path })}`)
+      if (status === 200) {
+        this.creates.delete(key)
+        await this.refreshTree()
+        throw new Error('原路径已有文章。请从目录打开核对。')
+      }
+      if (status === 404) {
+        this.creates.delete(key)
+        throw new Error('原路径当前没有文章。如果仍要新建，请再次确认。')
+      }
+      throw responseError(status)
     }
-    if ([400, 401, 403, 409].includes(status))
-      this.creates.delete(key)
-    if (status === 409)
-      throw new Error('目标路径已占用，或请求回执已过期，请刷新目录。')
-    if (status >= 500)
-      throw new Error('新建结果待确认，可使用相同路径重试。')
-    throw responseError(status)
+
+    this.creates.set(key, 'sending')
+    try {
+      const { status, data } = await this.requestFor(siteId, route, {
+        method: 'POST',
+        json: { renderer: 'markdown', content: '', path },
+      })
+      if (status === 200 && data?.file?.id) {
+        await this.refreshTree()
+        return this.openFile(siteId, data.file.id)
+      }
+      if (status >= 500 || [408, 429].includes(status) || status === 200) {
+        this.creates.set(key, 'unknown')
+        throw new Error('新建结果待确认。再次确认会先检查原路径。')
+      }
+      if (status === 409)
+        throw new Error('目标路径已占用，请刷新目录核对。')
+      throw responseError(status)
+    }
+    catch (error) {
+      if (['CONNECTION_FAILED', 'TIMEOUT', 'ABORTED', 'INVALID_RESPONSE', 'UNSAFE_REDIRECT'].includes(error.code))
+        this.creates.set(key, 'unknown')
+      throw error
+    }
+    finally {
+      if (this.creates.get(key) === 'sending')
+        this.creates.delete(key)
+    }
   }
 
   async renameFile(siteId, entry, path) {
     if (entry.path === path)
       return
-    const leaf = await this.openFile(siteId, entry.id)
-    const view = leaf.view
-    if (!view.draft)
-      throw new Error('无法打开目标文件。')
-    if (view.draft.file.revision !== entry.revision) {
+    const view = this.findNote(`${siteId}/${entry.id}`)?.view
+    if (view?.draft) {
+      if (view.draft.file.revision !== entry.revision) {
+        await this.refreshTree()
+        throw new Error('文件已更新，请核对路径后重试。')
+      }
+      if (!(await view.submit(path)))
+        throw new Error(view.message || '路径未提交，请核对当前编辑状态。')
+      return
+    }
+    const { status, data } = await this.requestFor(siteId, `/api/v1/admin/files/${entry.id}`, {
+      method: 'PATCH',
+      json: { path, baseRevision: entry.revision },
+    })
+    if (status === 200 && data?.file?.id === entry.id) {
+      const opened = this.findNote(`${siteId}/${entry.id}`)?.view
+      const draft = opened?.draft
+      if (draft?.file.revision === entry.revision && !draft.busy && !draft.pending) {
+        draft.file = { ...draft.file, ...data.file }
+        opened.refreshTitle()
+        opened.update()
+      }
+      await this.refreshTree()
+      return
+    }
+    if (status === 409 && data?.error === 'source_conflict') {
       await this.refreshTree()
       throw new Error('文件已更新，请核对路径后重试。')
     }
-    if (!(await view.submit(path)))
-      throw new Error(view.message || '路径未提交，请核对当前编辑状态。')
+    if (status === 409 && data?.error === 'path_conflict')
+      throw new Error('目标路径已占用。')
+    throw responseError(status)
   }
 
   onunload() {

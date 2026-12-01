@@ -1,6 +1,6 @@
 import type { SvelteDependencyManifestEntry } from '../lib/svelte/contracts'
 import { sql } from 'drizzle-orm'
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { RENDERER_MODE } from '../lib/files/types'
 
 export const markdown = sqliteTable('markdown', {
@@ -116,26 +116,3 @@ export const blobStorage = sqliteTable('blob_storage', {
     .default(sql`(unixepoch())`),
 })
 // #endif
-
-export const adminSite = sqliteTable('admin_site', {
-  id: integer().primaryKey(),
-  siteId: text().notNull(),
-})
-
-export const adminSession = sqliteTable('admin_session', {
-  sessionHash: text().primaryKey(),
-  userId: integer().notNull().references(() => user.id, { onDelete: 'cascade' }),
-  expiresAt: integer().notNull(),
-})
-
-export const adminOperation = sqliteTable('admin_operation', {
-  userId: integer().notNull().references(() => user.id, { onDelete: 'cascade' }),
-  clientHash: text().notNull(),
-  operationId: text().notNull(),
-  requestHash: text().notNull(),
-  snapshot: text(),
-  expiresAt: integer().notNull(),
-}, table => [
-  primaryKey({ columns: [table.userId, table.clientHash, table.operationId] }),
-  index('admin_operation_expiry_idx').on(table.expiresAt).where(sql`${table.snapshot} IS NOT NULL`),
-])
