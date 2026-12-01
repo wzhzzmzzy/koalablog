@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro'
-import { FileInputError, saveSyncedFile } from '@/db/markdown'
+import { readFileDirectoryPage } from '@/db/editor'
+import { FileInputError, readOwnedPathMetadata, saveSyncedFile } from '@/db/markdown'
 import { isRendererMode, RENDERER_MODE } from '@/lib/files/types'
 import { requireSyncOwner, syncFileManifest, syncJson } from '@/lib/sync/api'
 
@@ -14,6 +15,30 @@ function parseCreate(input: unknown) {
   if (value.renderer !== undefined && !isRendererMode(value.renderer))
     return { error: 'File renderer must be markdown or svelte' }
   return { value: { path: value.path, content: value.content, renderer: value.renderer ?? RENDERER_MODE.Markdown } }
+}
+
+export const GET: APIRoute = async (ctx) => {
+  const authorization = await requireSyncOwner(ctx, { site: 'required' })
+  if ('response' in authorization)
+    return authorization.response
+  const env = ctx.locals.runtime?.env ?? {} as Env
+  const path = ctx.url.searchParams.get('path')
+  try {
+    if (path !== null) {
+      const file = await readOwnedPathMetadata(env, path, authorization.userId)
+      return file ? syncJson({ file: syncFileManifest(file) }) : syncJson({ error: 'not_found' }, 404)
+    }
+    const limit = Number(ctx.url.searchParams.get('limit') ?? 100)
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)
+      return syncJson({ error: 'invalid_limit' }, 400)
+    const result = await readFileDirectoryPage(env, authorization.userId, ctx.url.searchParams.get('prefix') ?? '/', ctx.url.searchParams.get('cursor') ?? '', limit)
+    return syncJson(result)
+  }
+  catch (error) {
+    if (error instanceof FileInputError)
+      return syncJson({ error: error.code }, 400)
+    throw error
+  }
 }
 
 export const POST: APIRoute = async (ctx) => {

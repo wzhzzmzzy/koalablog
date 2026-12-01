@@ -25,7 +25,7 @@ class RemoteDraft {
     this.pending = { method: moving ? 'PATCH' : 'PUT', json }
     this.busy = true
     try {
-      const { status, data } = await request(`/api/v1/admin/files/${this.file.id}`, this.pending)
+      const { status, data } = await request(`/api/sync/files/${this.file.id}`, this.pending)
       if (status === 200 && data?.file?.id === this.file.id) {
         const { file } = data
         this.file = moving ? { ...this.file, ...file } : file

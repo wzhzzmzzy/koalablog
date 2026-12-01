@@ -58,7 +58,7 @@ else {
     test(`${kind} proxy is mandatory for directory, save, upload and download`, async (t) => {
       const fixture = await network(t, kind, certs)
       const client = fixture.client()
-      const directory = '/api/v1/admin/files'
+      const directory = '/api/sync/files'
       const picture = '/api/sync/attachments/picture.png'
       const bytes = Buffer.from([0, 128, 255, 9])
       assert.deepEqual((await client.request(directory)).data, { files: [] })
@@ -119,7 +119,7 @@ else {
     const fixture = await network(t, 'https', certs)
     // The certificate has a SAN for 127.0.0.1, but none for ::ffff:127.0.0.1.
     const proxyUrl = fixture.proxyUrl.replace('127.0.0.1', '[::ffff:127.0.0.1]')
-    await assert.rejects(fixture.client({ proxyUrl }).request('/api/v1/admin/files'), { code: 'TLS_CERTIFICATE' })
+    await assert.rejects(fixture.client({ proxyUrl }).request('/api/sync/files'), { code: 'TLS_CERTIFICATE' })
     assert.deepEqual(fixture.targets, [])
     assert.deepEqual(fixture.requests, [])
   })
