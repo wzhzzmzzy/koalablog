@@ -270,11 +270,13 @@ class RemoteNote extends MarkdownView {
       event.preventDefault()
       if (event.key === 'Escape')
         this.editingTitle = null
-      el.blur()
-      this.editor?.focus()
+      this.editor.focus()
     }, true)
     this.registerDomEvent(el, 'blur', (event) => {
       event.stopImmediatePropagation()
+      const selection = el.ownerDocument.getSelection()
+      if (selection?.anchorNode && el.contains(selection.anchorNode))
+        selection.removeAllRanges()
       const value = el.textContent.trim()
       const original = this.originalPath
       const edited = this.editingTitle === el
