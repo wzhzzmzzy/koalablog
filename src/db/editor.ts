@@ -4,6 +4,7 @@ import type { AbsolutePathPrefix } from '@/lib/files/types'
 import { and, asc, count, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import { connectDB } from '@/db'
 import { parseAbsoluteFilePath, parseAbsolutePathPrefix } from '@/lib/files/path'
+import { FileInputError, readOwnedFile } from './markdown'
 import { markdown } from './schema'
 import { readTemplateCatalog } from './template-catalog'
 
@@ -21,13 +22,11 @@ export interface EditorFileCounts {
   trash: number
 }
 
-/** Derive the next segment in D1, so descendant records never enter the Worker. */
-export async function readEditorPrefix(env: Env, input: string, userId: number): Promise<EditorPrefixListing> {
+function ownedDirectory(input: string, userId: number) {
   const parsed = parseAbsolutePathPrefix(input)
   if (!parsed.ok)
-    throw new Error(`Invalid editor Prefix: ${parsed.error.code}`)
+    throw new FileInputError('invalid_path', 'Invalid editor Prefix')
   const prefix = parsed.value
-  const database: EditorDatabase = connectDB(env)
   const relativePath = sql<string>`substr(${markdown.path}, length(${prefix}) + 1)`
   const separator = sql<number>`instr(${relativePath}, '/')`
   const withinPrefix = and(
@@ -36,6 +35,13 @@ export async function readEditorPrefix(env: Env, input: string, userId: number):
     sql`instr(${markdown.path}, ${prefix}) = 1`,
     sql`length(${relativePath}) > 0`,
   )
+  return { prefix, relativePath, separator, withinPrefix }
+}
+
+/** Derive the next children in D1, so descendant records never enter the Worker. */
+export async function readEditorPrefix(env: Env, input: string, userId: number): Promise<EditorPrefixListing> {
+  const { prefix, relativePath, separator, withinPrefix } = ownedDirectory(input, userId)
+  const database: EditorDatabase = connectDB(env)
   const [files, children, catalog] = await Promise.all([
     database.select().from(markdown).where(and(withinPrefix, sql`${separator} = 0`)).orderBy(desc(markdown.createdAt), asc(markdown.id)),
     database.selectDistinct({ prefix: sql<AbsolutePathPrefix>`${prefix} || substr(${relativePath}, 1, ${separator})` })
@@ -57,6 +63,28 @@ export async function readEditorPrefix(env: Env, input: string, userId: number):
   return { prefix, prefixes: [...prefixes].sort(), files }
 }
 
+/** Read metadata for one page without loading article bodies or template directories. */
+export async function readFileDirectoryPage(env: Env, userId: number, input: string, cursor: string, limit: number) {
+  const { prefix, relativePath, separator, withinPrefix } = ownedDirectory(input, userId)
+  if (cursor && !cursor.startsWith(prefix))
+    throw new FileInputError('invalid_path', 'Cursor outside directory')
+  type Entry = Pick<FileRecord, 'id' | 'path' | 'renderer' | 'private' | 'revision' | 'sourceHash'>
+  const rows = await connectDB(env).all<Entry & { child: string }>(sql`
+    WITH children AS (
+      SELECT DISTINCT CASE WHEN ${separator} = 0 THEN ${markdown.path}
+        ELSE ${prefix} || substr(${relativePath}, 1, ${separator}) END AS child
+      FROM ${markdown} WHERE ${withinPrefix}
+    )
+    SELECT child, m.id, m.path, m.private, m.renderer, m.revision, m.sourceHash FROM children
+    LEFT JOIN markdown m ON m.path = child AND m.deletedAt IS NULL AND m.userId = ${userId}
+    WHERE child > ${cursor} ORDER BY child LIMIT ${limit + 1}
+  `)
+  const entries = rows.slice(0, limit).map(({ child, ...file }) => file.id == null
+    ? { kind: 'directory' as const, path: child }
+    : { kind: 'file' as const, ...file, private: Boolean(file.private) })
+  return { entries, nextCursor: rows.length > limit ? entries[entries.length - 1].path : null }
+}
+
 export async function readEditorCounts(env: Env, userId: number): Promise<EditorFileCounts> {
   const database: EditorDatabase = connectDB(env)
   const [result] = await database.select({
@@ -69,18 +97,12 @@ export async function readEditorCounts(env: Env, userId: number): Promise<Editor
 /** An explicit File URL may address one unloaded File, including a recycled ID. */
 export async function readEditorFile(env: Env, target: { id: number } | { path: string }, userId: number) {
   if ('id' in target) {
-    if (!Number.isSafeInteger(target.id) || target.id <= 0)
-      return null
-    return await connectDB(env).query.markdown.findFirst({
-      where: and(eq(markdown.id, target.id), eq(markdown.userId, userId)),
-    }) ?? null
+    return Number.isSafeInteger(target.id) && target.id > 0
+      ? await readOwnedFile(env, target, userId, { includeTrash: true }) ?? null
+      : null
   }
   const parsed = parseAbsoluteFilePath(target.path)
-  if (!parsed.ok)
-    return null
-  return await connectDB(env).query.markdown.findFirst({
-    where: and(eq(markdown.path, parsed.value), eq(markdown.userId, userId), isNull(markdown.deletedAt)),
-  }) ?? null
+  return parsed.ok ? await readOwnedFile(env, { path: parsed.value }, userId) ?? null : null
 }
 
 export function readEditorTrash(env: Env, userId: number) {

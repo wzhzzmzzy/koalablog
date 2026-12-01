@@ -7,10 +7,10 @@ import { apiToken, markdown, user } from '@/db/schema'
 import { hashApiToken } from '@/lib/auth/api-token'
 import { createSession } from '@/lib/auth/session'
 import { putGlobalConfig } from '@/lib/kv'
-import { PUT as upload } from '@/pages/api/v1/admin/attachments/[...path]'
-import { GET as open, PATCH, PUT } from '@/pages/api/v1/admin/files/[id]'
-import { GET as list, POST } from '@/pages/api/v1/admin/files/index'
-import { GET as site } from '@/pages/api/v1/admin/site'
+import { PUT as upload } from '@/pages/api/sync/attachments/[...path]'
+import { GET as open, PATCH, PUT } from '@/pages/api/sync/files/[id]'
+import { GET as list, POST } from '@/pages/api/sync/files/index'
+import { GET as site } from '@/pages/api/sync/site'
 
 export function adminContract(env: Env) {
   const siteId = 'site-for-admin-contract'
@@ -20,7 +20,7 @@ export function adminContract(env: Env) {
       headers.set('Authorization', `Bearer ${opts.token ?? 'a'}`)
     if (opts.site !== null)
       headers.set('X-Koala-Site-Id', opts.site ?? siteId)
-    const request = new Request(`https://koala.test/api/v1/admin/files${opts.query ?? ''}`, {
+    const request = new Request(`https://koala.test/api/sync/files${opts.query ?? ''}`, {
       method,
       headers,
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
@@ -98,7 +98,7 @@ export function adminContract(env: Env) {
     it('creates private files once and renames public files independently of unsaved content', async () => {
       const opts = { body: { path: '/draft', renderer: 'svelte', content: '<h1>Hello</h1>' } }
       const created = await call(POST, 'POST', opts)
-      expect(created).toMatchObject({ status: 200, data: { file: { private: true, renderer: 'svelte', revision: 1 } } })
+      expect(created).toMatchObject({ status: 201, data: { file: { private: true, renderer: 'svelte', revision: 1 } } })
       expect((await call(POST, 'POST', opts)).status).toBe(409)
       const atPath = await call(list, 'GET', { query: '?path=%2Fdraft' })
       expect(atPath.data.file.id).toBe(created.data.file.id)

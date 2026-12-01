@@ -98,7 +98,7 @@ module.exports = class Koalablog extends Plugin {
       throw new Error('找不到指定的密钥，请检查 Obsidian 密钥库。')
     const client = createTransport({ ...config, token, proxyPassword })
     try {
-      const { status, data } = await client.request('/api/v1/admin/site')
+      const { status, data } = await client.request('/api/sync/site')
       if (status !== 200)
         throw responseError(status)
       if (
@@ -168,15 +168,14 @@ module.exports = class Koalablog extends Plugin {
     const client = await this.connection()
     if (client.siteId !== siteId)
       throw new Error('当前站点已切换，请重新打开目录。')
-    const path = route.replace(/^\/api\/sync\/attachments\//, '/api/v1/admin/attachments/')
-    const result = await client.request(path, { ...options, siteId })
+    const result = await client.request(route, { ...options, siteId })
     if (result.status === 409 && result.data?.error === 'site_mismatch')
       throw Object.assign(new Error('站点标识已改变，请重新测试并保存连接。'), { code: 'SITE_MISMATCH' })
     return result
   }
 
   async readFile(siteId, id) {
-    const { status, data } = await this.requestFor(siteId, `/api/v1/admin/files/${id}`)
+    const { status, data } = await this.requestFor(siteId, `/api/sync/files/${id}`)
     if (status !== 200)
       throw responseError(status)
     return data.file
@@ -229,7 +228,7 @@ module.exports = class Koalablog extends Plugin {
 
   async createFile(siteId, path) {
     const key = `${siteId}:${path}`
-    const route = '/api/v1/admin/files'
+    const route = '/api/sync/files'
     const state = this.creates.get(key)
     if (state === 'sending')
       throw new Error('同一路径正在提交。')
@@ -253,11 +252,11 @@ module.exports = class Koalablog extends Plugin {
         method: 'POST',
         json: { renderer: 'markdown', content: '', path },
       })
-      if (status === 200 && data?.file?.id) {
+      if (status === 201 && data?.file?.id) {
         await this.refreshTree()
         return this.openFile(siteId, data.file.id)
       }
-      if (status >= 500 || [408, 429].includes(status) || status === 200) {
+      if (status >= 500 || [408, 429].includes(status) || status === 201) {
         this.creates.set(key, 'unknown')
         throw new Error('新建结果待确认。再次确认会先检查原路径。')
       }
@@ -289,7 +288,7 @@ module.exports = class Koalablog extends Plugin {
         throw new Error(view.message || '路径未提交，请核对当前编辑状态。')
       return
     }
-    const { status, data } = await this.requestFor(siteId, `/api/v1/admin/files/${entry.id}`, {
+    const { status, data } = await this.requestFor(siteId, `/api/sync/files/${entry.id}`, {
       method: 'PATCH',
       json: { path, baseRevision: entry.revision },
     })

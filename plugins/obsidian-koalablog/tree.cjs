@@ -129,7 +129,7 @@ class FileTree extends ItemView {
       const params = new URLSearchParams({ prefix })
       if (cursor)
         params.set('cursor', cursor)
-      const { status: http, data } = await this.plugin.requestFor(this.siteId, `/api/v1/admin/files?${params}`)
+      const { status: http, data } = await this.plugin.requestFor(this.siteId, `/api/sync/files?${params}`)
       if (load !== this.loadId)
         return
       if (http !== 200 || !Array.isArray(data?.entries))

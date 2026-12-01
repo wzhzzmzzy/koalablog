@@ -65,7 +65,7 @@ export class FileInputError extends Error {
   }
 }
 
-export function requiredPath(input: string): AbsoluteFilePath {
+function requiredPath(input: string): AbsoluteFilePath {
   const parsed = parseAbsoluteFilePath(input)
   if (!parsed.ok)
     throw new FileInputError('invalid_path', `Invalid File Path: ${parsed.error.code}`)
@@ -515,10 +515,58 @@ export function readActiveMetadataByOwner(env: Env, userId: number) {
   })
 }
 
+function ownedFileFilter(target: { id: number } | { path: string }, userId: number, includeTrash = false) {
+  return and(
+    'id' in target ? eq(markdown.id, target.id) : eq(markdown.path, target.path),
+    eq(markdown.userId, userId),
+    includeTrash ? undefined : isNull(markdown.deletedAt),
+  )
+}
+
+export function readOwnedFile(env: Env, target: { id: number } | { path: string }, userId: number, { includeTrash = false } = {}) {
+  return connectDB(env).query.markdown.findFirst({ where: ownedFileFilter(target, userId, includeTrash) })
+}
+
 export function readActiveByIdForOwner(env: Env, id: number, userId: number) {
-  return connectDB(env).query.markdown.findFirst({
-    where: and(eq(markdown.id, id), eq(markdown.userId, userId), isNull(markdown.deletedAt)),
-  })
+  return readOwnedFile(env, { id }, userId)
+}
+
+const fileMetadata = {
+  id: markdown.id,
+  path: markdown.path,
+  private: markdown.private,
+  renderer: markdown.renderer,
+  revision: markdown.revision,
+  sourceHash: markdown.sourceHash,
+  updatedAt: markdown.updatedAt,
+}
+
+export async function readOwnedPathMetadata(env: Env, path: string, userId: number) {
+  const db: BaseSQLiteDatabase<'async', unknown, typeof import('./schema')> = connectDB(env)
+  const [file] = await db.select(fileMetadata).from(markdown).where(ownedFileFilter({ path: requiredPath(path) }, userId)).limit(1)
+  return file
+}
+
+export async function renameOwnedFile(env: Env, userId: number, id: number, baseRevision: number, destination: string) {
+  const db: BaseSQLiteDatabase<'async', unknown, typeof import('./schema')> = connectDB(env)
+  const path = requiredPath(destination)
+  const where = ownedFileFilter({ id }, userId)
+  try {
+    const [file] = await db.update(markdown)
+      .set({ path, title: deriveTitle(path), updatedAt: new Date(), revision: sql`${markdown.revision} + 1` })
+      .where(and(where, eq(markdown.revision, baseRevision)))
+      .returning(fileMetadata)
+    if (file)
+      return { file }
+  }
+  catch (error) {
+    if (isActivePathConstraintError(error))
+      return { error: 'path_conflict' as const }
+    throw error
+  }
+
+  const [current] = await db.select(fileMetadata).from(markdown).where(where).limit(1)
+  return current ? { error: 'source_conflict' as const, file: current } : { error: 'not_found' as const }
 }
 
 export async function trashByIdForOwner(env: Env, id: number, userId: number, baseRevision: number): Promise<SaveFileResult> {
