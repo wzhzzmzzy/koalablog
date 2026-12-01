@@ -1,8 +1,9 @@
-const { MarkdownView, Modal, Notice, Scope } = require('obsidian')
+const { ItemView, MarkdownView, Modal, Notice, Scope, setIcon } = require('obsidian')
 const { installAttachments } = require('./attachments.cjs')
 const { RemoteDraft } = require('./draft.cjs')
 
 const NOTE = 'koalablog-file'
+const COMPARE = 'koalablog-compare'
 function button(parent, text, action) {
   const element = parent.createEl('button', { text })
   element.onclick = action
@@ -16,11 +17,9 @@ class RemoteNote extends MarkdownView {
     this.allowNoFile = true
     this.scope = this.scope || new Scope(this.app.scope)
     this.scope.register(['Mod'], 's', () => {
+      if (!this.containerEl.contains(this.containerEl.ownerDocument.activeElement))
+        return
       void this.submit()
-      return false
-    })
-    this.scope.register([], 'F2', () => {
-      this.editPath(false)
       return false
     })
     this.registerDomEvent(
@@ -37,7 +36,7 @@ class RemoteNote extends MarkdownView {
         event.stopImmediatePropagation()
         if (save)
           void this.submit()
-        else this.editPath(false)
+        else this.editPath()
       },
       true,
     )
@@ -77,15 +76,12 @@ class RemoteNote extends MarkdownView {
   async save() {}
   async onOpen() {
     await super.onOpen()
-    const bar = this.containerEl.createDiv({ cls: 'koala-controls' })
-    this.contentEl.before(bar)
-    this.statusEl = bar.createSpan({ attr: { role: 'status' } })
-    button(bar, '保存到博客', () => this.submit())
-    button(bar, '重命名', () => this.editPath(false))
-    button(bar, '编辑路径', () => this.editPath(true))
-    this.closeAttachmentPreview = installAttachments(this, bar, message => void new Notice(message))
-    button(bar, '对照远端', () => this.compare())
-    this.detail = bar.createDiv({ cls: 'koala-detail' })
+    this.saveEl = this.addAction('save', '保存到博客', () => this.submit())
+    this.attachments = installAttachments(this, message => void new Notice(message))
+    for (const el of [this.titleEl, this.inlineTitleEl]) {
+      if (el)
+        this.bindPath(el)
+    }
     this.update()
   }
 
@@ -98,7 +94,8 @@ class RemoteNote extends MarkdownView {
     await super.setState({ mode: 'source', source: true }, result)
     if (siteId === this.siteId && id === this.remoteId && this.draft)
       return
-    this.closeAttachmentPreview?.()
+    this.attachments?.close()
+    this.closeComparison()
     this.siteId = siteId
     this.remoteId = id
     this.key = `${siteId}/${id}`
@@ -134,12 +131,20 @@ class RemoteNote extends MarkdownView {
 
   refreshTitle() {
     this.leaf.updateHeader?.()
-    for (const el of [
-      this.leaf.tabHeaderEl?.querySelector('.workspace-tab-header-inner-title'),
-      this.titleEl || this.containerEl.querySelector('.view-header-title'),
-    ]) {
-      if (el)
-        el.textContent = this.getDisplayText()
+    const name = this.getDisplayText()
+    for (const el of [this.titleEl, this.inlineTitleEl]) {
+      if (el && el !== this.editingTitle)
+        el.setText(name)
+    }
+    if (this.titleParentEl) {
+      this.titleParentEl.empty()
+      if (this.editingTitle !== this.titleEl) {
+        for (const part of (this.draft?.file.path || '').split('/').filter(Boolean).slice(0, -1)) {
+          this.titleParentEl.createSpan({ cls: 'view-header-breadcrumb', text: part })
+          this.titleParentEl.createSpan({ cls: 'view-header-breadcrumb-separator', text: '/' })
+        }
+      }
+      this.titleParentEl.onclick = () => this.editPath(this.titleEl)
     }
   }
 
@@ -150,7 +155,7 @@ class RemoteNote extends MarkdownView {
   }
 
   update() {
-    if (!this.statusEl)
+    if (!this.saveEl)
       return
     const d = this.draft
     const status = d?.busy
@@ -162,13 +167,10 @@ class RemoteNote extends MarkdownView {
           : d?.dirty
             ? '未保存'
             : '已保存'
-    this.statusEl.setText(
-      d
-        ? [d.file.path, d.file.private ? '私密' : '公开 · 保存后读者可见', status, this.message]
-            .filter(Boolean)
-            .join(' · ')
-        : this.message || '正在读取…',
-    )
+    const label = d ? [d.file.private ? '私密' : '公开 · 保存后读者可见', status, this.message].filter(Boolean).join(' · ') : this.message
+    this.saveEl.setAttribute('aria-label', ['保存到博客', label].filter(Boolean).join(' · '))
+    if (this.app.workspace.activeLeaf === this.leaf)
+      this.plugin.statusEl.setText(label || '')
   }
 
   async run(operation) {
@@ -199,6 +201,8 @@ class RemoteNote extends MarkdownView {
     catch (e) {
       this.message = e.message
       void new Notice(e.message)
+      if (d.conflict && this.plugin.findNote(key)?.view === this)
+        void this.compare()
       return false
     }
     finally {
@@ -206,7 +210,9 @@ class RemoteNote extends MarkdownView {
     }
   }
 
-  submit(newPath) {
+  async submit(newPath) {
+    if (newPath === undefined && this.pathCommit && !(await this.pathCommit))
+      return false
     return this.run((d) => {
       if (d.conflict)
         throw new Error('请先对照远端版本。')
@@ -214,60 +220,136 @@ class RemoteNote extends MarkdownView {
     })
   }
 
-  editPath(full) {
-    if (!this.draft || this.draft.busy || this.draft.pending || this.draft.conflict)
+  editPath(el = this.titleEl) {
+    if (!this.draft)
       return
-    const path = this.draft.file.path
-    this.detail.empty()
-    const label = this.detail.createEl('label', { text: full ? '完整路径' : '新文件名' })
-    const input = label.createEl('input', { type: 'text' })
-    input.value = full ? path : path.split('/').pop()
-    this.detail.createEl('small', { text: '改名会改变网址，其他文章中的链接保留原文。' })
-    const confirm = async () => {
-      const name = input.value.trim()
-      if (!name || (!full && name.includes('/')) || (full && !name.startsWith('/')))
-        return void new Notice('请输入有效路径。')
-      const saved = await this.submit(full ? name : path.slice(0, path.lastIndexOf('/') + 1) + name)
-      if (saved)
-        this.detail.empty()
-    }
-    button(this.detail, '确认', confirm)
-    button(this.detail, '取消', () => this.detail.empty())
-    input.onkeydown = (e) => {
-      if (e.isComposing)
+    if (!el?.getClientRects().length)
+      el = this.inlineTitleEl
+    el?.focus()
+    if (el && this.editingTitle === el)
+      this.selectName(el)
+  }
+
+  selectName(el) {
+    const text = el.firstChild
+    if (!text || text.nodeType !== 3)
+      return
+    const range = el.ownerDocument.createRange()
+    range.setStart(text, text.textContent.lastIndexOf('/') + 1)
+    range.setEnd(text, text.length)
+    const selection = el.ownerDocument.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }
+
+  bindPath(el) {
+    el.contentEditable = 'plaintext-only'
+    el.setAttribute('aria-label', '编辑博客路径')
+    this.registerDomEvent(el, 'focus', (event) => {
+      event.stopImmediatePropagation()
+      const draft = this.draft
+      if (!draft || draft.busy || draft.pending || draft.conflict) {
+        el.blur()
         return
-      if (e.key === 'Enter')
-        confirm()
-      if (e.key === 'Escape')
-        this.detail.empty()
+      }
+      this.editingTitle = el
+      this.originalPath = draft.file.path
+      if (el === this.titleEl) {
+        this.titleParentEl?.empty()
+        el.setText(this.originalPath)
+      }
+      this.selectName(el)
+    }, true)
+    // Obsidian's built-in title listeners rename a Vault file.
+    for (const type of ['input', 'paste'])
+      this.registerDomEvent(el, type, event => event.stopImmediatePropagation(), true)
+    this.registerDomEvent(el, 'keydown', (event) => {
+      event.stopImmediatePropagation()
+      if (event.isComposing || !['Escape', 'Enter'].includes(event.key))
+        return
+      event.preventDefault()
+      if (event.key === 'Escape')
+        this.editingTitle = null
+      el.blur()
+      this.editor?.focus()
+    }, true)
+    this.registerDomEvent(el, 'blur', (event) => {
+      event.stopImmediatePropagation()
+      const value = el.textContent.trim()
+      const original = this.originalPath
+      const edited = this.editingTitle === el
+      this.editingTitle = null
+      this.refreshTitle()
+      if (!edited || !this.draft || !original || value === original)
+        return
+      const path = value.startsWith('/') ? value : original.slice(0, original.lastIndexOf('/') + 1) + value
+      if (!value || path.endsWith('/') || /[\r\n]/.test(path)) {
+        void new Notice('请输入有效的博客文件路径。')
+        return
+      }
+      if (path !== original)
+        this.pathCommit = this.submit(path).finally(() => { this.pathCommit = null })
+    }, true)
+  }
+
+  onPaneMenu(menu, source) {
+    super.onPaneMenu(menu, source)
+    for (const [title, icon, action] of [
+      ['对照远端', 'columns-2', () => this.compare()],
+      ['插入私密附件', 'paperclip', () => this.attachments.insert()],
+      ['查看附件', 'image', () => this.attachments.show()],
+    ])
+      menu.addItem(item => item.setTitle(title).setIcon(icon).onClick(action))
+  }
+
+  closeComparison() {
+    for (const leaf of this.app.workspace.getLeavesOfType(COMPARE)) {
+      if (leaf.view.note === this)
+        leaf.detach()
     }
-    input.select()
-    input.focus()
   }
 
   async compare() {
     const d = this.draft
     if (!d || d.busy)
       return
+    const workspace = this.app.workspace
+    const leaf = workspace.getLeavesOfType(COMPARE)[0] || workspace.getRightLeaf(false)
+    if (!leaf)
+      return
+    let sequence
     try {
+      if (leaf.view.getViewType() !== COMPARE)
+        await leaf.setViewState({ type: COMPARE })
+      const panel = leaf.view
+      sequence = ++panel.sequence
+      panel.note = this
+      const detail = panel.body
+      detail.empty()
+      setIcon(detail.createSpan({ cls: 'koala-loading', attr: { 'aria-label': '正在读取远端版本' } }), 'loader-circle')
+      await workspace.revealLeaf(leaf)
       const baseline = d.file
       const attempt = d.pending
       const remote = await this.plugin.readFile(this.siteId, this.remoteId)
-      if (d !== this.draft || d.busy || baseline !== d.file || attempt !== d.pending)
+      if (sequence !== panel.sequence || d !== this.draft)
         return
-      this.capture()
-      this.detail.empty()
-      this.detail.createEl('strong', { text: `远端版本 ${remote.revision}` })
-      this.detail.createEl('pre', { text: remote.content })
-      if (attempt) {
-        this.detail.createEl('strong', { text: '提交待确认' })
-        this.detail.createEl('pre', { text: attempt.json.content ?? attempt.json.path })
+      if (d.busy || baseline !== d.file || attempt !== d.pending) {
+        detail.setText('提交状态已变化，请重新对照。')
+        return
       }
-      this.detail.createEl('strong', { text: '当前编辑稿' })
-      this.detail.createEl('pre', { text: d.text })
+      this.capture()
+      detail.empty()
+      detail.createEl('h4', { text: `${remote.path} · 远端版本 ${remote.revision}` })
+      detail.createEl('pre', { text: remote.content })
+      if (attempt) {
+        detail.createEl('strong', { text: '提交待确认' })
+        detail.createEl('pre', { text: attempt.json.content ?? attempt.json.path })
+      }
+      detail.createEl('strong', { text: '当前编辑稿' })
+      detail.createEl('pre', { text: d.text })
       const reviewed = { text: d.text, file: d.file, pending: d.pending }
       const resolve = (keep) => {
-        if (d !== this.draft || d.busy)
+        if (sequence !== panel.sequence || d !== this.draft || d.busy)
           return
         this.capture()
         if (d.text !== reviewed.text || d.file !== reviewed.file || d.pending !== reviewed.pending) {
@@ -281,19 +363,23 @@ class RemoteNote extends MarkdownView {
           d.text = remote.content
           this.setViewData(d.text, true)
         }
-        this.detail.empty()
+        leaf.detach()
         this.refreshTitle()
         this.update()
       }
-      button(this.detail, '保留编辑稿，以所见版本为基准', () => resolve(true))
-      button(this.detail, '采用所见远端版本', () => resolve(false))
+      button(detail, '保留编辑稿，以所见版本为基准', () => resolve(true))
+      button(detail, '采用所见远端版本', () => resolve(false))
     }
     catch (e) {
-      void new Notice(e.message)
+      if (leaf.view.note === this && leaf.view.sequence === sequence)
+        leaf.view.body.setText(e.message)
+      else if (sequence === undefined)
+        void new Notice(e.message)
     }
   }
 
   async onClose() {
+    this.closeComparison()
     this.capture()
     const d = this.draft
     this.draft = null
@@ -330,4 +416,25 @@ class RemoteNote extends MarkdownView {
     modal.open()
   }
 }
-module.exports = { NOTE, RemoteNote, button }
+class ComparisonView extends ItemView {
+  sequence = 0
+  getViewType() { return COMPARE }
+  getDisplayText() { return '对照远端' }
+  getIcon() { return 'columns-2' }
+
+  async onOpen() {
+    this.contentEl.addClass('koala-comparison')
+    const header = this.contentEl.createDiv({ cls: 'koala-comparison-heading' })
+    header.createEl('strong', { text: '对照远端' })
+    const close = header.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': '关闭对照' } })
+    setIcon(close, 'x')
+    close.onclick = () => this.leaf.detach()
+    this.body = this.contentEl.createDiv({ text: '在文章的更多选项中选择「对照远端」。' })
+  }
+
+  async onClose() {
+    ++this.sequence
+    this.note = null
+  }
+}
+module.exports = { NOTE, COMPARE, ComparisonView, RemoteNote }

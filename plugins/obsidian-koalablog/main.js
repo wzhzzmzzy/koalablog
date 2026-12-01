@@ -1,5 +1,5 @@
 const { Notice, Plugin, PluginSettingTab, Setting } = require('obsidian')
-const { NOTE, RemoteNote } = require('./note.cjs')
+const { NOTE, COMPARE, ComparisonView, RemoteNote } = require('./note.cjs')
 const { createTransport, DEFAULT_PROXY_URL } = require('./transport.cjs')
 const { TREE, FileTree } = require('./tree.cjs')
 
@@ -75,6 +75,14 @@ module.exports = class Koalablog extends Plugin {
     this.drafts = new Map()
     this.creates = new Map()
     this.opening = new Map()
+    this.statusEl = this.addStatusBarItem()
+    this.statusEl.setAttribute('role', 'status')
+    this.registerView(COMPARE, leaf => new ComparisonView(leaf))
+    this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => {
+      if (leaf?.view instanceof RemoteNote)
+        leaf.view.update()
+      else this.statusEl.empty()
+    }))
     this.registerView(TREE, leaf => new FileTree(leaf, this))
     this.registerView(NOTE, leaf => new RemoteNote(leaf, this))
     this.registerEvent(
@@ -253,6 +261,7 @@ module.exports = class Koalablog extends Plugin {
         json: { renderer: 'markdown', content: '', path },
       })
       if (status === 201 && data?.file?.id) {
+        this.creates.delete(key)
         await this.refreshTree()
         return this.openFile(siteId, data.file.id)
       }
@@ -260,8 +269,8 @@ module.exports = class Koalablog extends Plugin {
         this.creates.set(key, 'unknown')
         throw new Error('新建结果待确认。再次确认会先检查原路径。')
       }
-      if (status === 409)
-        throw new Error('目标路径已占用，请刷新目录核对。')
+      if (status === 409 && data?.error === 'path_conflict')
+        throw Object.assign(new Error('目标路径已占用。'), { code: 'PATH_CONFLICT' })
       throw responseError(status)
     }
     catch (error) {

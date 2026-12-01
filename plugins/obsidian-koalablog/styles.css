@@ -1,7 +1,17 @@
-.koala-controls { padding: var(--size-4-2) var(--size-4-3); border-bottom: 1px solid var(--background-modifier-border); }
-.koala-controls > span { display: block; color: var(--text-muted); font-size: var(--font-ui-small); overflow-wrap: anywhere; }
-.koala-controls button { margin: var(--size-2-1); }
-.koala-detail:not(:empty) { max-height: 35vh; overflow: auto; padding: var(--size-4-2); }
-.koala-detail label, .koala-detail small { display: block; }
-.koala-detail input { width: 100%; }
-.koala-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.workspace-leaf-content[data-type="koalablog-tree"] > .koala-tree {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.koala-tree .nav-files-container { min-height: 0; }
+.koala-tree .nav-action-button { box-shadow: none; background: transparent; }
+.koala-tree .nav-folder-children[hidden] { display: none; }
+.koala-tree .koala-tree-progress { text-align: center; color: var(--text-muted); }
+.koala-loading .svg-icon { animation: koala-spin 0.9s linear infinite; }
+@keyframes koala-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .koala-loading .svg-icon { animation: none; } }
+.koala-comparison-heading { display: flex; align-items: center; justify-content: space-between; }
+.koala-comparison pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.koala-comparison button:not(.clickable-icon) { margin-block-end: var(--size-4-2); }

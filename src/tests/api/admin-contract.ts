@@ -64,6 +64,21 @@ export function adminContract(env: Env) {
       expect((await call(open, 'GET', { id: 4 })).status).toBe(404)
     })
 
+    it('pages folders before files, including a file with the same name as a folder', async () => {
+      for (const path of ['/home/note', '/旅行'])
+        await saveFile(env, { id: 0, userId: 7, path, content: '', renderer: 'markdown', baseRevision: 0 })
+      const paths = []
+      let cursor = ''
+      do {
+        const page = await call(list, 'GET', { query: `?order=folders-first&limit=1&cursor=${encodeURIComponent(cursor)}` })
+        expect(page.status).toBe(200)
+        paths.push(...page.data.entries.map(entry => entry.path))
+        cursor = page.data.nextCursor
+        expect(paths.length).toBeLessThanOrEqual(4)
+      } while (cursor)
+      expect(paths).toEqual(['/home/', '/旅行/', '/home', '/旅行'])
+    })
+
     it('only accepts a device token owned by the unique admin', async () => {
       const session = await createSession(env, { userId: 7, role: 'admin' })
       expect((await call(open, 'GET', { token: null, session })).status).toBe(401)
