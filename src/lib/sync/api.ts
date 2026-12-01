@@ -6,7 +6,6 @@ import { authInterceptor } from '@/lib/auth'
 import { globalConfig } from '@/lib/kv'
 
 export const SYNC_SITE_HEADER = 'X-Koala-Site-Id'
-export const LEGACY_SYNC_PREFIX = '/api/v1/admin/'
 
 export function syncJson(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -23,7 +22,7 @@ export async function requireSyncOwner(
 ): Promise<SyncAuthorization> {
   const authorization = ctx.request.headers.get('Authorization')
   const expectedSite = ctx.request.headers.get(SYNC_SITE_HEADER)
-  const siteBound = site !== undefined || expectedSite !== null || ctx.originPathname?.startsWith(LEGACY_SYNC_PREFIX)
+  const siteBound = site !== undefined || expectedSite !== null
   const useSession = allowSession && !siteBound && !ctx.request.headers.has('Authorization')
   if (!useSession && !authorization?.startsWith('Bearer '))
     return { response: syncJson({ error: 'Unauthorized' }, 401) }

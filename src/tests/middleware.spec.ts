@@ -46,21 +46,6 @@ describe('read-only request initialization', () => {
     expect(mocks.ensureUserMigration).not.toHaveBeenCalled()
   })
 
-  it('rewrites installed plugin URLs internally and preserves queries and the request body', async () => {
-    const request = new Request('https://koala.test/api/v1/admin/files/3?mode=editing', { method: 'PATCH', body: '{"path":"/docs/new"}' })
-    const rewrite = vi.fn(async (target: URL) => {
-      expect(target.href).toBe('https://koala.test/api/sync/files/3?mode=editing')
-      expect(request.method).toBe('PATCH')
-      expect(await request.text()).toBe('{"path":"/docs/new"}')
-      return new Response(null, { status: 200 })
-    })
-    const ctx = { ...context('/api/v1/admin/files/3'), request, url: new URL(request.url), rewrite }
-    const next = vi.fn()
-    expect((await onRequest(ctx, next))?.status).toBe(200)
-    expect(rewrite).toHaveBeenCalledTimes(1)
-    expect(next).not.toHaveBeenCalled()
-  })
-
   it('does not initialize during a read-only Action POST either', async () => {
     mocks.getActionContext.mockReturnValue({ action: {} })
     const next = vi.fn(async () => new Response('[]'))

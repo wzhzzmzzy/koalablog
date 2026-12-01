@@ -5,7 +5,6 @@ import { authInterceptor } from './lib/auth'
 import { SQLiteBlobStorage } from './lib/blob-storage'
 // #endif
 import { globalConfig } from './lib/kv'
-import { LEGACY_SYNC_PREFIX } from './lib/sync/api'
 
 const AUTH_REQUIRED_SITE = [
   '/dashboard',
@@ -30,16 +29,6 @@ function checkOrigin(ctx: Parameters<Parameters<typeof defineMiddleware>[0]>[0])
 export const onRequest = defineMiddleware(async (ctx, next) => {
   const env = ctx.locals.runtime?.env || {}
   const pathname = ctx.url.pathname
-  // Route installed Obsidian clients through the same endpoints as new clients.
-  if (pathname.startsWith(LEGACY_SYNC_PREFIX) && ['GET', 'HEAD', 'POST', 'PUT', 'PATCH'].includes(ctx.request.method)) {
-    const resource = pathname.slice(LEGACY_SYNC_PREFIX.length)
-    if (/^(?:site\/?|files(?:\/[^/]+)?\/?|attachments\/.+)$/.test(resource)) {
-      const url = new URL(ctx.url)
-      url.pathname = `/api/sync/${resource}`
-      return ctx.rewrite(url)
-    }
-  }
-
   const config = await globalConfig(env)
 
   ctx.locals.config = config
