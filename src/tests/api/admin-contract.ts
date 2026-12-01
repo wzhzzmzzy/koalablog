@@ -14,7 +14,7 @@ import { GET as site } from '@/pages/api/sync/site'
 
 export function adminContract(env: Env) {
   const siteId = 'site-for-admin-contract'
-  function call(route: APIRoute, method = 'GET', opts: { token?: string | null, session?: string, site?: string | null, legacy?: boolean, id?: number, query?: string, body?: unknown } = {}) {
+  function call(route: APIRoute, method = 'GET', opts: { token?: string | null, session?: string, site?: string | null, id?: number, query?: string, body?: unknown } = {}) {
     const headers = new Headers()
     if (opts.token !== null)
       headers.set('Authorization', `Bearer ${opts.token ?? 'a'}`)
@@ -29,7 +29,6 @@ export function adminContract(env: Env) {
       request,
       url: new URL(request.url),
       params: { id: String(opts.id ?? 1), path: 'photo.png' },
-      originPathname: opts.legacy ? '/api/v1/admin/files' : '/api/sync/files',
       locals: { runtime: { env } },
       cookies: { get: () => opts.session && ({ value: opts.session }) },
     } as unknown as Parameters<APIRoute>[0]
@@ -84,14 +83,6 @@ export function adminContract(env: Env) {
       expect(await call(PUT, 'PUT', { body })).toMatchObject({ status: 409, data: { error: 'site_mismatch' } })
       expect(await call(upload, 'PUT')).toMatchObject({ status: 409, data: { error: 'site_mismatch' } })
       expect(await readActiveByIdForOwner(env, 1, 7)).toMatchObject({ content: 'original', revision: 1 })
-    })
-
-    it('keeps the legacy Obsidian create status without running a separate write path', async () => {
-      const body = { path: '/legacy', content: 'created through the current implementation' }
-      expect((await call(POST, 'POST', { body, legacy: true, site: null })).status).toBe(409)
-      const result = await call(POST, 'POST', { body, legacy: true })
-      expect(result).toMatchObject({ status: 200, data: { file: { private: true, renderer: 'markdown' } } })
-      expect((await call(open, 'GET', { id: result.data.file.id })).data.file).toEqual(result.data.file)
     })
 
     it('rejects retries of a stale version after the webpage has saved again', async () => {

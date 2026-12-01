@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro'
 import { readFileDirectoryPage } from '@/db/editor'
 import { FileInputError, readOwnedPathMetadata, saveSyncedFile } from '@/db/markdown'
 import { isRendererMode, RENDERER_MODE } from '@/lib/files/types'
-import { LEGACY_SYNC_PREFIX, requireSyncOwner, syncFileManifest, syncJson } from '@/lib/sync/api'
+import { requireSyncOwner, syncFileManifest, syncJson } from '@/lib/sync/api'
 
 function parseCreate(input: unknown) {
   if (!input || typeof input !== 'object')
@@ -65,7 +65,7 @@ export const POST: APIRoute = async (ctx) => {
     return syncJson({
       file: { ...syncFileManifest(result.file), content: result.file.content },
       warnings: result.warnings,
-    }, ctx.originPathname?.startsWith(LEGACY_SYNC_PREFIX) ? 200 : 201)
+    }, 201)
   }
   catch (error) {
     if (error instanceof FileInputError)
