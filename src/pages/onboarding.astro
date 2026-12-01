@@ -8,7 +8,6 @@ import memoRemapSql from '../../migrations/0001_memo_source_remap.sql?raw'
 import userSchemaSql from '../../migrations/0002_user.sql?raw'
 // #if CF_PAGES
 import artifactSchemaSql from '../../migrations/0003_artifact_objects.sql?raw'
-import adminSchemaSql from '../../migrations/0004_admin_files.sql?raw'
 // #endif
 
 const env = Astro.locals.runtime?.env || {}
@@ -20,7 +19,7 @@ if (config._runtime?.ready) {
 
 // #if CF_PAGES
 if (env.DATA_SOURCE && env.DATA_SOURCE === 'd1') {
-  await resetD1ForOnboarding(env, [initSql, memoRemapSql, userSchemaSql, artifactSchemaSql, adminSchemaSql])
+  await resetD1ForOnboarding(env, [initSql, memoRemapSql, userSchemaSql, artifactSchemaSql])
 }
 // #endif
 ---

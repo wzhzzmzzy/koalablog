@@ -39,6 +39,7 @@ export interface GlobalConfig {
   }
   _runtime: {
     ready: boolean
+    siteId?: string
   }
 }
 

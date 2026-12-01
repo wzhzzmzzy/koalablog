@@ -31,6 +31,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   const env = ctx.locals.runtime?.env || {}
   const pathname = ctx.url.pathname
   if (pathname === '/api/v1/admin' || pathname.startsWith('/api/v1/admin/')) {
+    // #if !CF_PAGES
+    if (pathname.startsWith('/api/v1/admin/attachments/'))
+      ctx.locals.OSS = new SQLiteBlobStorage(env)
+    // #endif
     const response = await next()
     response.headers.set('Cache-Control', ADMIN_CACHE_CONTROL)
     return response

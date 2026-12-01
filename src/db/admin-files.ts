@@ -1,14 +1,12 @@
+import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core'
 import type { AdminClient } from '@/lib/admin/api'
-import type { RendererMode } from '@/lib/files/types'
-import { and, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm'
-import { hashApiToken } from '@/lib/auth/api-token'
-import { classifySource, deriveTitle, parseAbsolutePathPrefix } from '@/lib/files/path'
+import { and, eq, isNull, sql } from 'drizzle-orm'
+import { deriveTitle, parseAbsolutePathPrefix } from '@/lib/files/path'
 import { connectDB } from '.'
-import { FileInputError, isActivePathConstraintError, prepareFileValues, readActiveByIdForOwner, requiredPath } from './markdown'
-import { adminOperation, markdown } from './schema'
+import { FileInputError, isActivePathConstraintError, requiredPath } from './markdown'
+import { markdown } from './schema'
 
 type Metadata = Pick<typeof markdown.$inferSelect, 'id' | 'path' | 'private' | 'renderer' | 'revision' | 'sourceHash'>
-type Snapshot = Metadata & { content: string }
 
 export function fileMetadata({ id, path, private: hidden, renderer, revision, sourceHash }: Metadata): Metadata {
   return { id, path, private: hidden, renderer, revision, sourceHash }
@@ -40,89 +38,34 @@ export async function listAdminFiles({ env, userId }: AdminClient, requestedPref
   return { entries, nextCursor: rows.length > limit ? entries[entries.length - 1].path : null }
 }
 
-export type AdminWrite =
-  | { kind: 'create', path: string, renderer: RendererMode, content: string }
-  | { kind: 'save', id: number, baseRevision: number, content: string }
-  | { kind: 'rename', id: number, baseRevision: number, path: string }
-
-const RECEIPT_TTL_MS = 7 * 24 * 60 * 60 * 1000
-
-function operationKey(client: AdminClient, operationId: string) {
-  return and(eq(adminOperation.userId, client.userId), eq(adminOperation.clientHash, client.clientHash), eq(adminOperation.operationId, operationId))
+export async function adminFileAtPath({ env, userId }: AdminClient, path: string) {
+  const file = await connectDB(env).query.markdown.findFirst({
+    columns: { id: true, path: true, private: true, renderer: true, revision: true, sourceHash: true },
+    where: and(eq(markdown.path, requiredPath(path)), eq(markdown.userId, userId), isNull(markdown.deletedAt)),
+  })
+  return file && fileMetadata(file)
 }
 
-export async function readReceipt(client: AdminClient, operationId: string) {
-  const row = await connectDB(client.env).query.adminOperation.findFirst({ where: operationKey(client, operationId) })
-  if (!row)
-    return undefined
-  const file: Snapshot | null = row.snapshot && row.expiresAt > Date.now() ? JSON.parse(row.snapshot) : null
-  return { requestHash: row.requestHash, file }
-}
-
-type Result = { file: Snapshot } | { error: 'source_conflict', file: Metadata } | { error: 'path_conflict' | 'operation_conflict' | 'not_found' }
-function replay(receipt: NonNullable<Awaited<ReturnType<typeof readReceipt>>>, requestHash: string): Result {
-  return receipt.requestHash === requestHash && receipt.file ? { file: receipt.file } : { error: 'operation_conflict' }
-}
-
-export async function writeAdminFile(client: AdminClient, operationId: string, input: AdminWrite): Promise<Result> {
-  const { env, userId, clientHash } = client
-  const requestHash = await hashApiToken(JSON.stringify(input))
-  const previous = await readReceipt(client, operationId)
-  if (previous)
-    return replay(previous, requestHash)
-  const db = connectDB(env)
-  const current = input.kind === 'create' ? undefined : await readActiveByIdForOwner(env, input.id, userId)
-  // Check for a concurrently committed retry before reporting a stale revision.
-  if (input.kind !== 'create' && (!current || current.revision !== input.baseRevision)) {
-    const raced = await readReceipt(client, operationId)
-    if (raced)
-      return replay(raced, requestHash)
-    return current ? { error: 'source_conflict', file: fileMetadata(current) } : { error: 'not_found' }
-  }
-  const path = requiredPath(input.kind === 'save' ? current!.path : input.path)
-  let mutation
-  if (input.kind === 'create') {
-    const { values } = await prepareFileValues(path, input.renderer, input.content)
-    mutation = db.insert(markdown).values({ ...values, userId, source: classifySource(path), private: true })
-  }
-  else {
-    const values = input.kind === 'rename'
-      ? { path, title: deriveTitle(path) }
-      : (await prepareFileValues(path, current!.renderer, input.content)).values
-    mutation = db.update(markdown).set({ ...values, updatedAt: new Date(), revision: sql`revision + 1` }).where(and(
-      eq(markdown.id, input.id),
-      eq(markdown.userId, userId),
-      eq(markdown.revision, input.baseRevision),
-      isNull(markdown.deletedAt),
-    ))
-  }
-  const now = Date.now()
-  // Both adapters execute batch in one transaction. changes() refers to the preceding CAS.
-  const receipt = db.insert(adminOperation).select(sql`
-    SELECT ${userId}, ${clientHash}, ${operationId}, ${requestHash},
-      json_object('id', id, 'path', path, 'private', json(CASE private WHEN 1 THEN 'true' ELSE 'false' END),
-        'renderer', renderer, 'revision', revision, 'sourceHash', sourceHash, 'content', content), ${now + RECEIPT_TTL_MS}
-    FROM markdown WHERE changes() = 1 AND id = ${input.kind === 'create' ? sql`last_insert_rowid()` : input.id}
-  `)
+export async function renameAdminFile({ env, userId }: AdminClient, id: number, baseRevision: number, destination: string) {
+  const db: BaseSQLiteDatabase<'async', unknown, typeof import('./schema')> = connectDB(env)
+  const path = requiredPath(destination)
+  const where = and(eq(markdown.id, id), eq(markdown.userId, userId), isNull(markdown.deletedAt))
   try {
-    await db.batch([
-      db.update(adminOperation).set({ snapshot: null }).where(and(isNotNull(adminOperation.snapshot), lte(adminOperation.expiresAt, now))),
-      mutation,
-      receipt,
-    ])
+    const [file] = await db.update(markdown)
+      .set({ path, title: deriveTitle(path), updatedAt: new Date(), revision: sql`${markdown.revision} + 1` })
+      .where(and(where, eq(markdown.revision, baseRevision)))
+      .returning({ id: markdown.id, path: markdown.path, private: markdown.private, renderer: markdown.renderer, revision: markdown.revision, sourceHash: markdown.sourceHash })
+    if (file)
+      return { file }
   }
   catch (error) {
-    // A concurrent duplicate may have hit either the File path or the receipt primary key.
-    const raced = await readReceipt(client, operationId)
-    if (raced)
-      return replay(raced, requestHash)
     if (isActivePathConstraintError(error))
-      return { error: 'path_conflict' }
+      return { error: 'path_conflict' as const }
     throw error
   }
-  const committed = await readReceipt(client, operationId)
-  if (committed)
-    return replay(committed, requestHash)
-  const latest = input.kind === 'create' ? undefined : await readActiveByIdForOwner(env, input.id, userId)
-  return latest ? { error: 'source_conflict', file: fileMetadata(latest) } : { error: 'not_found' }
+  const current = await db.query.markdown.findFirst({
+    columns: { id: true, path: true, private: true, renderer: true, revision: true, sourceHash: true },
+    where,
+  })
+  return current ? { error: 'source_conflict' as const, file: current } : { error: 'not_found' as const }
 }

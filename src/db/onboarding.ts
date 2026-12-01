@@ -2,9 +2,6 @@ import { sql } from 'drizzle-orm'
 import { connectD1 } from '@/db'
 
 const RESET_STATEMENTS = [
-  'DROP TABLE IF EXISTS admin_operation',
-  'DROP TABLE IF EXISTS admin_session',
-  'DROP TABLE IF EXISTS admin_site',
   'DROP TABLE IF EXISTS api_token',
   'DROP TABLE IF EXISTS user',
   'DROP TABLE IF EXISTS markdown_render',

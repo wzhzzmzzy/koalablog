@@ -85,8 +85,6 @@ class RemoteNote extends MarkdownView {
     button(bar, '编辑路径', () => this.editPath(true))
     this.closeAttachmentPreview = installAttachments(this, bar, message => void new Notice(message))
     button(bar, '对照远端', () => this.compare())
-    this.reconcileBtn = button(bar, '核对回执', () => this.run(d => d.reconcile(this.request)))
-    this.retryBtn = button(bar, '重试原提交', () => this.run(d => d.send(this.request)))
     this.detail = bar.createDiv({ cls: 'koala-detail' })
     this.update()
   }
@@ -155,7 +153,6 @@ class RemoteNote extends MarkdownView {
     if (!this.statusEl)
       return
     const d = this.draft
-    this.reconcileBtn.hidden = this.retryBtn.hidden = !d?.pending || d.busy
     const status = d?.busy
       ? '提交中'
       : d?.pending
@@ -181,7 +178,7 @@ class RemoteNote extends MarkdownView {
     this.capture()
     this.message = ''
     const key = this.key
-    const path = d.file.path
+    const revision = d.file.revision
     const sent = d.text
     try {
       const result = operation(d)
@@ -195,7 +192,7 @@ class RemoteNote extends MarkdownView {
         else d.text = text
         live.refreshTitle()
       }
-      if (d.file.path !== path)
+      if (d.file.revision !== revision)
         await this.plugin.refreshTree()
       return true
     }
@@ -253,13 +250,19 @@ class RemoteNote extends MarkdownView {
     if (!d || d.busy)
       return
     try {
+      const baseline = d.file
+      const attempt = d.pending
       const remote = await this.plugin.readFile(this.siteId, this.remoteId)
-      if (d !== this.draft)
+      if (d !== this.draft || d.busy || baseline !== d.file || attempt !== d.pending)
         return
       this.capture()
       this.detail.empty()
       this.detail.createEl('strong', { text: `远端版本 ${remote.revision}` })
       this.detail.createEl('pre', { text: remote.content })
+      if (attempt) {
+        this.detail.createEl('strong', { text: '提交待确认' })
+        this.detail.createEl('pre', { text: attempt.json.content ?? attempt.json.path })
+      }
       this.detail.createEl('strong', { text: '当前编辑稿' })
       this.detail.createEl('pre', { text: d.text })
       const reviewed = { text: d.text, file: d.file, pending: d.pending }
@@ -317,7 +320,7 @@ class RemoteNote extends MarkdownView {
         await leaf.view.submit()
       })
     }
-    if (!d.busy && !d.pending) {
+    if (!d.busy) {
       button(modal.contentEl, '放弃编辑稿', () => {
         if (this.plugin.drafts.get(this.key) === d)
           this.plugin.drafts.delete(this.key)

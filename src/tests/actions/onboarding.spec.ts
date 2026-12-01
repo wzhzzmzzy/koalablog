@@ -10,7 +10,6 @@ import { countUsers, findUserByUsername } from '@/db/user'
 import { verifyPassword } from '@/lib/auth/password'
 import { SESSION_COOKIE_NAME } from '@/lib/auth/session'
 import { globalConfig } from '@/lib/kv'
-import adminSchema from '../../../migrations/0004_admin_files.sql?raw'
 
 const hoisted = vi.hoisted(() => {
   const data: Record<string, unknown> = {}
@@ -68,7 +67,6 @@ function useOnboardingDatabase() {
       );
       CREATE UNIQUE INDEX user_username_unique ON user (username);
     `)
-    await client.executeMultiple(adminSchema)
     client.close()
   })
 
