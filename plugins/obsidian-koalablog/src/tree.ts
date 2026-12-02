@@ -1,32 +1,59 @@
-const { Buffer } = require('node:buffer')
-const { ItemView, Menu, Modal, Notice, setIcon } = require('obsidian')
+import type { PaneType, WorkspaceLeaf } from 'obsidian'
+import type { CreationTemplateV2 } from '../../../src/lib/files/types'
+import type Koalablog from './main'
+import type { Entry, FileMetadata } from './protocol'
+import { Buffer } from 'node:buffer'
+import { ItemView, Menu, Modal, Notice, setIcon } from 'obsidian'
+import { parseAbsolutePathPrefix } from '../../../src/lib/files/path'
+import { RemoteNote } from './note'
 
-const { creationCandidates, readTemplates, selectTemplateByPrefix, TemplatePicker } = require('./templates.cjs')
+import { code, message } from './protocol'
+import { creationCandidates, readTemplates, selectTemplateByPrefix, TemplatePicker } from './templates'
+
+import { articleUrl } from './urls'
+
+interface Branch {
+  prefix: string
+  container: HTMLElement
+  arrow?: HTMLElement | null
+  footer: HTMLElement
+  items: Map<string, { entry: Entry, item: HTMLElement }>
+  cursor: string
+  pages: number
+  version: number
+  reading?: symbol | null
+  error?: { message: string, more: boolean } | null
+  expand?: () => void
+}
 
 const TREE = 'koalablog-tree'
 const DROP_TYPE = 'application/x-koalablog-file'
-const nameOf = path => path.split('/').filter(Boolean).at(-1)
-const directoryOf = path => path.slice(0, path.lastIndexOf('/') + 1)
+const nameOf = (path: string) => path.split('/').filter(Boolean).at(-1) ?? ''
+const directoryOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
 
-function spin(icon, loading) {
+function spin(icon: HTMLElement, loading: boolean) {
   icon.toggleClass('koala-loading', loading)
   setIcon(icon, loading ? 'loader-circle' : 'right-triangle')
 }
 
 // SQLite orders directories first, then paths by UTF-8 bytes.
-function comparePaths(a, b) {
+function comparePaths(a: string, b: string) {
   return Number(b.endsWith('/')) - Number(a.endsWith('/')) || Buffer.compare(Buffer.from(a), Buffer.from(b))
 }
 
 class FileTree extends ItemView {
-  constructor(leaf, plugin) {
-    super(leaf)
-    this.plugin = plugin
-    this.expanded = new Set()
-    this.loadId = 0
-    this.files = new WeakMap()
-    this.branches = new Map()
-  }
+  private expanded = new Set<string>()
+  private loadId = 0
+  private files = new WeakMap<HTMLElement, FileMetadata>()
+  private branches = new Map<string, Branch>()
+  private progress!: HTMLElement
+  private list!: HTMLElement
+  private refreshToken: symbol | null = null
+  private dragged: { siteId: string, entry: Entry, load: number } | null = null
+  private activeFile?: number
+  private creating = false
+  siteId = ''
+  constructor(leaf: WorkspaceLeaf, readonly plugin: Koalablog) { super(leaf) }
 
   getViewType() {
     return TREE
@@ -43,7 +70,7 @@ class FileTree extends ItemView {
   async onOpen() {
     this.contentEl.addClass('koala-tree')
     const tools = this.contentEl.createDiv({ cls: 'nav-header' }).createDiv({ cls: 'nav-buttons-container' })
-    const action = (icon, title, run) => {
+    const action = (icon: string, title: string, run: () => void) => {
       const button = tools.createEl('button', { cls: 'clickable-icon nav-action-button', attr: { 'aria-label': title, title } })
       setIcon(button, icon)
       button.onclick = run
@@ -63,12 +90,12 @@ class FileTree extends ItemView {
     this.dropOn(this.list, () => '/')
     this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => {
       if (leaf?.getRoot() === this.app.workspace.rootSplit)
-        this.activeFile = leaf.view.plugin === this.plugin ? leaf.view.remoteId : null
-      for (const row of this.list.querySelectorAll('[data-id]'))
+        this.activeFile = leaf.view instanceof RemoteNote ? leaf.view.remoteId : undefined
+      for (const row of this.list.querySelectorAll<HTMLElement>('[data-id]'))
         row.toggleClass('is-active', Number(row.dataset.id) === this.activeFile)
     }))
-    this.registerDomEvent(this.list.ownerDocument.defaultView, 'keydown', (event) => {
-      const row = event.target
+    this.registerDomEvent(this.list.win, 'keydown', (event) => {
+      const row = event.target as HTMLElement
       const entry = this.files.get(row)
       if (event.key !== 'F2' || event.isComposing || !entry || !this.list.contains(row))
         return
@@ -80,9 +107,9 @@ class FileTree extends ItemView {
     await this.refresh()
   }
 
-  branch(prefix, container, arrow) {
+  branch(prefix: string, container: HTMLElement, arrow?: HTMLElement | null) {
     const footer = container.createDiv({ attr: { role: 'status' } })
-    const branch = { prefix, container, arrow, footer, items: new Map(), pages: 0, cursor: '', version: 0 }
+    const branch: Branch = { prefix, container, arrow, footer, items: new Map(), pages: 0, cursor: '', version: 0 }
     this.branches.set(prefix, branch)
     return branch
   }
@@ -118,7 +145,7 @@ class FileTree extends ItemView {
     }
     catch (error) {
       if (refresh === this.refreshToken)
-        void new Notice(error.message)
+        void new Notice(message(error))
     }
     finally {
       if (refresh === this.refreshToken) {
@@ -132,10 +159,10 @@ class FileTree extends ItemView {
     ++this.loadId
     this.refreshToken = null
     this.branches.clear()
-    this.siteId = null
+    this.siteId = ''
   }
 
-  async read(branch, more = false) {
+  async read(branch: Branch, more = false) {
     const token = branch.reading = Symbol('directory request')
     const current = () => branch.reading === token && this.branches.get(branch.prefix) === branch
     const count = more ? 1 : Math.max(1, branch.pages)
@@ -146,20 +173,15 @@ class FileTree extends ItemView {
       // Re-read only this directory if that snapshot predates a local change.
       while (current()) {
         const version = branch.version
-        const entries = []
+        const entries: Entry[] = []
         let pages = 0
         let cursor = more ? branch.cursor : ''
         do {
-          const params = new URLSearchParams({ prefix: branch.prefix, order: 'folders-first' })
-          if (cursor)
-            params.set('cursor', cursor)
-          const { status, data } = await this.plugin.requestFor(this.siteId, `/api/sync/files?${params}`)
+          const page = await this.plugin.site.listDirectory(this.siteId, branch.prefix, cursor)
           if (!current())
             return
-          if (status !== 200 || !Array.isArray(data?.entries))
-            throw new Error(`目录读取失败（${status}）`)
-          entries.push(...data.entries)
-          cursor = data.nextCursor || ''
+          entries.push(...page.entries)
+          cursor = page.nextCursor || ''
           pages++
         } while (cursor && pages < count && version === branch.version)
         if (version !== branch.version)
@@ -183,7 +205,7 @@ class FileTree extends ItemView {
     }
     catch (error) {
       if (current()) {
-        branch.error = { message: error.message, more }
+        branch.error = { message: message(error), more }
         this.footer(branch)
       }
     }
@@ -196,16 +218,16 @@ class FileTree extends ItemView {
     }
   }
 
-  footer(branch) {
+  footer(branch: Branch) {
     const { footer, error } = branch
     if (error || branch.cursor) {
       const label = error ? `${error.message} · 重试` : '加载更多'
-      let button = footer.firstElementChild
+      let button = footer.querySelector('button')
       if (!button) {
         footer.empty()
         button = footer.createEl('button')
         button.onclick = () => {
-          button.disabled = true
+          button!.disabled = true
           void this.read(branch, branch.error?.more ?? true)
         }
       }
@@ -222,10 +244,10 @@ class FileTree extends ItemView {
 
   ensureTabStop() {
     if (!this.list.querySelector('[tabindex="0"]'))
-      this.list.querySelector('[role=treeitem]:not([aria-disabled=true])')?.setAttribute('tabindex', '0')
+      this.list.querySelector('[role=treeitem]')?.setAttribute('tabindex', '0')
   }
 
-  remove(branch, path) {
+  remove(branch: Branch, path: string) {
     const record = branch.items.get(path)
     if (!record)
       return
@@ -239,16 +261,16 @@ class FileTree extends ItemView {
     branch.items.delete(path)
   }
 
-  put(branch, entry) {
+  put(branch: Branch, entry: Entry) {
     let record = branch.items.get(entry.path)
-    if (record && (record.entry.id !== entry.id || record.entry.renderer !== entry.renderer)) {
+    if (record && (record.entry.kind !== entry.kind || (record.entry.kind === 'file' && entry.kind === 'file' && (record.entry.id !== entry.id || record.entry.renderer !== entry.renderer)))) {
       this.remove(branch, entry.path)
-      record = null
+      record = undefined
     }
     if (record) {
-      if (entry.kind !== 'directory' && entry.revision >= record.entry.revision) {
+      if (entry.kind === 'file' && record.entry.kind === 'file' && entry.revision >= record.entry.revision) {
         if (entry.private !== record.entry.private)
-          this.fileTitle(record.item.firstElementChild, entry)
+          this.fileTitle(record.item.firstElementChild as HTMLElement, entry)
         Object.assign(record.entry, entry)
       }
       return
@@ -258,46 +280,44 @@ class FileTree extends ItemView {
     this.position(branch, item, entry.path)
   }
 
-  position(branch, item, path) {
+  position(branch: Branch, item: HTMLElement, path: string) {
     // Pages normally append in server order. Local changes can land anywhere.
-    let next = branch.footer
+    let next: Element = branch.footer
     for (let prev = next.previousElementSibling; prev; prev = prev.previousElementSibling) {
       if (prev === item)
         continue
-      if (comparePaths(prev.firstElementChild.dataset.path, path) <= 0)
+      if (comparePaths((prev.firstElementChild as HTMLElement).dataset.path!, path) <= 0)
         break
       next = prev
     }
     if (item.nextElementSibling !== next) {
-      if (branch.container.moveBefore)
-        branch.container.moveBefore(item, next)
-      else branch.container.insertBefore(item, next)
+      branch.container.insertBefore(item, next)
     }
   }
 
-  fileTitle(row, entry) {
+  fileTitle(row: HTMLElement, entry: FileMetadata) {
     const svelte = entry.renderer === 'svelte'
     row.title = `${entry.path} · ${svelte ? 'Svelte' : 'Markdown'} · ${entry.private ? '私密' : '公开'}${svelte ? ' · 请在网页编辑器中打开' : ''}`
     row.setAttribute('aria-label', row.title)
   }
 
-  row(parent, entry, load) {
+  row(parent: HTMLElement, entry: Entry, load: number) {
     const directory = entry.kind === 'directory'
     const item = parent.createDiv({ cls: directory ? 'tree-item nav-folder' : 'tree-item nav-file' })
     const row = item.createDiv({
       cls: directory ? 'tree-item-self nav-folder-title is-clickable mod-collapsible' : 'tree-item-self nav-file-title tappable is-clickable',
       attr: {
         role: 'treeitem',
-        tabindex: entry.renderer === 'svelte' || this.list.querySelector('[role=treeitem]:not([aria-disabled=true])') ? '-1' : '0',
+        tabindex: this.list.querySelector('[role=treeitem]') ? '-1' : '0',
         title: entry.path,
       },
     })
     row.dataset.path = entry.path
     const icon = directory ? row.createDiv({ cls: 'tree-item-icon collapse-icon is-collapsed' }) : null
-    if (directory) {
+    if (icon) {
       setIcon(icon, 'right-triangle')
     }
-    else {
+    else if (!directory) {
       row.dataset.id = String(entry.id)
       const draft = this.plugin.drafts.get(`${this.siteId}/${entry.id}`)
       if (draft?.unsaved) {
@@ -308,7 +328,7 @@ class FileTree extends ItemView {
       this.fileTitle(row, entry)
       if (entry.renderer === 'svelte') {
         row.removeClass('is-clickable', 'tappable')
-        row.setAttribute('aria-disabled', 'true')
+        row.addClass('koala-web-file')
         setIcon(row.createDiv({ cls: 'tree-item-icon' }), 'braces')
       }
       else {
@@ -321,6 +341,8 @@ class FileTree extends ItemView {
       if (row.querySelector('[contenteditable=true], [contenteditable=plaintext-only]'))
         return event.preventDefault()
       this.dragged = { siteId, entry: { ...entry }, load }
+      if (!event.dataTransfer)
+        return
       event.dataTransfer.setData(DROP_TYPE, entry.path)
       event.dataTransfer.effectAllowed = 'move'
     }
@@ -331,16 +353,21 @@ class FileTree extends ItemView {
     }
     this.dropOn(row, () => directory ? entry.path : directoryOf(entry.path))
     const title = row.createDiv({ cls: directory ? 'tree-item-inner nav-folder-title-content' : 'tree-item-inner nav-file-title-content', text: nameOf(entry.path) })
-    if (row.hasAttribute('aria-disabled'))
-      return item
     row.onfocus = () => {
-      const old = this.list.querySelector('[role=treeitem][tabindex="0"]')
+      const old = this.list.querySelector<HTMLElement>('[role=treeitem][tabindex="0"]')
       if (old && old !== row)
         old.tabIndex = -1
       row.tabIndex = 0
     }
-    const open = destination => this.plugin.openFile(siteId, entry.id, destination, true).catch(error => void new Notice(error.message))
-    let toggle
+    if (!directory && entry.renderer === 'svelte') {
+      row.onclick = () => void this.plugin.openExternal(articleUrl(this.plugin.config.siteUrl, entry, true))
+      return item
+    }
+    const open = (destination?: PaneType) => {
+      if (!directory)
+        void this.plugin.openFile(siteId, entry.id, destination, true).catch(error => void new Notice(message(error)))
+    }
+    let toggle: () => void
     if (directory) {
       const group = item.createDiv({ cls: 'tree-item-children nav-folder-children', attr: { role: 'group' } })
       group.hidden = true
@@ -349,7 +376,7 @@ class FileTree extends ItemView {
       toggle = () => {
         group.hidden = !group.hidden
         row.setAttribute('aria-expanded', String(!group.hidden))
-        icon.toggleClass('is-collapsed', group.hidden)
+        icon!.toggleClass('is-collapsed', group.hidden)
         if (group.hidden) {
           this.expanded.delete(entry.path)
         }
@@ -380,7 +407,7 @@ class FileTree extends ItemView {
         return
       row.focus()
       const menu = new Menu()
-      const add = (name, icon, fn) =>
+      const add = (name: string, icon: string, fn: () => void) =>
         menu.addItem(item =>
           item
             .setTitle(name)
@@ -407,7 +434,7 @@ class FileTree extends ItemView {
     return item
   }
 
-  markUnsaved(id, unsaved) {
+  markUnsaved(id: number, unsaved: boolean) {
     const row = this.list?.querySelector(`[data-id="${id}"]`)
     if (row) {
       row.toggleClass('koala-unsaved', unsaved)
@@ -417,7 +444,7 @@ class FileTree extends ItemView {
     }
   }
 
-  confirmTrash(siteId, entry) {
+  confirmTrash(siteId: string, entry: FileMetadata) {
     const modal = new Modal(this.app)
     modal.setTitle('移入博客回收站？')
     modal.contentEl.createEl('p', { text: `${entry.path} 将从博客移除。可以在网页后台的回收站恢复。` })
@@ -430,15 +457,15 @@ class FileTree extends ItemView {
         await this.plugin.trashFile(siteId, entry)
       }
       catch (error) {
-        void new Notice(error.message)
+        void new Notice(message(error))
       }
     }
     modal.open()
     cancel.focus()
   }
 
-  parentBranch(path) {
-    let branch = this.branches.get('/')
+  parentBranch(path: string) {
+    let branch = this.branches.get('/')!
     for (const part of directoryOf(path).split('/').filter(Boolean)) {
       const prefix = `${branch.prefix}${part}/`
       ++branch.version
@@ -446,17 +473,17 @@ class FileTree extends ItemView {
         this.put(branch, { kind: 'directory', path: prefix })
         this.footer(branch)
       }
-      branch = this.branches.get(prefix)
+      branch = this.branches.get(prefix)!
       if (this.expanded.has(prefix))
-        branch.expand()
+        branch.expand?.()
     }
     return branch
   }
 
-  async prune(prefix) {
+  async prune(prefix: string) {
     while (prefix !== '/') {
       const branch = this.branches.get(prefix)
-      const parent = this.branches.get(directoryOf(prefix.slice(0, -1)))
+      const parent = this.branches.get(directoryOf(prefix.slice(0, -1)))!
       if (branch) {
         if (branch.items.size)
           return
@@ -474,50 +501,31 @@ class FileTree extends ItemView {
     }
   }
 
-  async changeFile(before, after) {
-    const oldParent = before && this.branches.get(directoryOf(before.path))
-    const old = oldParent?.items.get(before.path)
-    if (old && old.entry.id === before.id && old.entry.revision > (after?.revision ?? before.revision))
+  async changeFile(before: FileMetadata | null, after: FileMetadata | null) {
+    const oldParent = before ? this.branches.get(directoryOf(before.path)) : undefined
+    const old = before && oldParent?.items.get(before.path)?.entry
+    if (old?.kind === 'file' && before && old.id === before.id && old.revision > (after?.revision ?? before.revision))
       return
-    if (before && before.path === after?.path) {
-      if (oldParent) {
-        ++oldParent.version
-        if (old?.entry.id === before.id)
-          this.put(oldParent, this.metadata(after))
-      }
-      return
-    }
-    const newParent = after && this.parentBranch(after.path)
-    if (oldParent) {
+    if (oldParent && before) {
       ++oldParent.version
-      if (old?.entry.id === before.id) {
-        if (newParent && old.entry.renderer === after.renderer && !newParent.items.has(after.path)) {
-          oldParent.items.delete(before.path)
-          Object.assign(old.entry, this.metadata(after))
-          const row = old.item.firstElementChild
-          row.dataset.path = after.path
-          row.querySelector('.nav-file-title-content').setText(nameOf(after.path))
-          this.fileTitle(row, old.entry)
-          newParent.items.set(after.path, old)
-          this.position(newParent, old.item, after.path)
-        }
-        else {
-          this.remove(oldParent, before.path)
-        }
-      }
+      if (after?.path === before.path && !old)
+        return
+      if (old?.kind === 'file' && old.id === before.id && before.path !== after?.path)
+        this.remove(oldParent, before.path)
       this.footer(oldParent)
     }
-    if (newParent) {
-      ++newParent.version
-      this.put(newParent, this.metadata(after))
-      this.footer(newParent)
+    if (after && (before?.path !== after.path || old)) {
+      const parent = this.parentBranch(after.path)
+      ++parent.version
+      this.put(parent, { ...after, kind: 'file' })
+      this.footer(parent)
     }
-    if (before && oldParent !== newParent)
-      await this.prune(directoryOf(before.path))
+    if (oldParent && (!after || oldParent.prefix !== directoryOf(after.path)))
+      await this.prune(oldParent.prefix)
     this.ensureTabStop()
   }
 
-  async changeDirectory(from, to) {
+  async changeDirectory(from: string, to: string) {
     const oldParent = this.branches.get(directoryOf(from.slice(0, -1)))
     const expanded = [...this.expanded].filter(prefix => prefix.startsWith(from))
     if (oldParent) {
@@ -536,22 +544,18 @@ class FileTree extends ItemView {
     this.ensureTabStop()
   }
 
-  metadata({ id, path, renderer, private: isPrivate, revision }) {
-    return { kind: 'file', id, path, renderer, private: isPrivate, revision }
-  }
-
-  renameInTree(row, file) {
+  renameInTree(row: HTMLElement, file: FileMetadata) {
     const entry = { ...file }
     const siteId = this.siteId
     const load = this.loadId
-    const title = row.querySelector('.nav-file-title-content')
+    const title = row.querySelector<HTMLElement>('.nav-file-title-content')!
     title.contentEditable = 'plaintext-only'
     title.focus()
     const range = title.ownerDocument.createRange()
     range.selectNodeContents(title)
     const selection = title.ownerDocument.getSelection()
-    selection.removeAllRanges()
-    selection.addRange(range)
+    selection?.removeAllRanges()
+    selection?.addRange(range)
     title.onkeydown = (key) => {
       key.stopPropagation()
       if (key.isComposing || !['Enter', 'Escape'].includes(key.key))
@@ -574,18 +578,18 @@ class FileTree extends ItemView {
         await this.plugin.renameFile(siteId, entry, directoryOf(entry.path) + name)
       }
       catch (error) {
-        void new Notice(error.message)
+        void new Notice(message(error))
       }
     }
   }
 
-  navigate(event) {
+  navigate(event: KeyboardEvent) {
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey)
       return
-    const row = event.target
+    const row = event.target as HTMLElement
     if (row.getAttribute('role') !== 'treeitem')
       return
-    const rows = [...this.list.querySelectorAll('[role=treeitem]:not([aria-disabled=true])')].filter(el => !el.closest('[hidden]'))
+    const rows = [...this.list.querySelectorAll<HTMLElement>('[role=treeitem]')].filter(el => !el.closest('[hidden]'))
     const index = rows.indexOf(row)
     switch (event.key) {
       case 'ArrowDown':
@@ -598,12 +602,12 @@ class FileTree extends ItemView {
         if (row.getAttribute('aria-expanded') === 'false')
           row.click()
         else if (row.getAttribute('aria-expanded') === 'true')
-          row.nextElementSibling?.querySelector('[role=treeitem]:not([aria-disabled=true])')?.focus()
+          row.nextElementSibling?.querySelector<HTMLElement>('[role=treeitem]')?.focus()
         break
       case 'ArrowLeft':
         if (row.getAttribute('aria-expanded') === 'true')
           row.click()
-        else row.closest('[role=group]')?.previousElementSibling?.focus()
+        else (row.closest('[role=group]')?.previousElementSibling as HTMLElement | null)?.focus()
         break
       case 'Home':
         rows[0]?.focus()
@@ -622,12 +626,12 @@ class FileTree extends ItemView {
     event.stopPropagation()
   }
 
-  dropOn(target, prefix) {
-    const accepts = event =>
+  dropOn(target: HTMLElement, prefix: () => string) {
+    const accepts = (event: DragEvent) =>
       this.dragged?.load === this.loadId
       && this.dragged.siteId === this.siteId
-      && Array.from(event.dataTransfer.types).includes(DROP_TYPE)
-    const allowed = (entry) => {
+      && Array.from(event.dataTransfer?.types ?? []).includes(DROP_TYPE)
+    const allowed = (entry: Entry) => {
       const parent = directoryOf(entry.kind === 'directory' ? entry.path.slice(0, -1) : entry.path)
       return parent !== prefix() && !(entry.kind === 'directory' && prefix().startsWith(entry.path))
     }
@@ -636,12 +640,12 @@ class FileTree extends ItemView {
         return
       event.stopPropagation()
       event.preventDefault()
-      const valid = allowed(this.dragged.entry)
-      event.dataTransfer.dropEffect = valid ? 'move' : 'none'
+      const valid = allowed(this.dragged!.entry)
+      event.dataTransfer!.dropEffect = valid ? 'move' : 'none'
       target.toggleClass('koala-drop-target', valid)
     }
-    target.ondragleave = event => {
-      if (!target.contains(event.relatedTarget))
+    target.ondragleave = (event) => {
+      if (!target.contains(event.relatedTarget as Node | null))
         target.removeClass('koala-drop-target')
     }
     target.ondrop = async (event) => {
@@ -650,18 +654,18 @@ class FileTree extends ItemView {
       event.preventDefault()
       event.stopPropagation()
       target.removeClass('koala-drop-target')
-      const { entry } = this.dragged
+      const { entry } = this.dragged!
       this.dragged = null
       if (!allowed(entry))
         return
       const path = prefix() + nameOf(entry.path)
       try {
         if (entry.kind === 'directory')
-          await this.plugin.moveDirectory(this.siteId, entry.path, path + '/')
+          await this.plugin.moveDirectory(this.siteId, entry.path, `${path}/`)
         else await this.plugin.renameFile(this.siteId, entry, path)
       }
       catch (error) {
-        void new Notice(error.message)
+        void new Notice(message(error))
       }
     }
   }
@@ -684,39 +688,43 @@ class FileTree extends ItemView {
       }).open()
     }
     catch (error) {
-      void new Notice(error.message)
+      void new Notice(message(error))
     }
   }
 
-  async create(prefix, selected) {
+  async create(prefix: string, selected?: CreationTemplateV2) {
     const siteId = this.siteId
     if (!siteId || this.creating)
       return
     this.creating = true
     try {
-      const template = selected || selectTemplateByPrefix(await readTemplates(this.plugin, siteId), prefix)
+      const parsed = parseAbsolutePathPrefix(prefix)
+      if (!parsed.ok)
+        throw new Error('无效的目录路径。')
+      const template = selected || selectTemplateByPrefix(await readTemplates(this.plugin, siteId), parsed.value)
       if (template?.renderer === 'svelte')
         throw new Error('这个目录使用 Svelte 模板，请在网页编辑器中新建。')
-      const known = new Set(Array.from(this.list.querySelectorAll('[data-id]'), row => row.dataset.path))
-      for (const candidate of creationCandidates(prefix, template)) {
+      const known = new Set(Array.from(this.list.querySelectorAll<HTMLElement>('[data-id]'), row => row.dataset.path))
+      for (const candidate of creationCandidates(parsed.value, template)) {
         if (known.has(candidate.path) && !this.plugin.creates.has(`${siteId}:${prefix}`))
           continue
         try {
           for (let parent = directoryOf(candidate.path); parent !== '/'; parent = directoryOf(parent.slice(0, -1)))
             this.expanded.add(parent)
           const leaf = await this.plugin.createFile(siteId, prefix, candidate)
-          leaf.view.editPath(leaf.view.inlineTitleEl?.getClientRects().length ? leaf.view.inlineTitleEl : leaf.view.titleEl)
+          if (leaf.view instanceof RemoteNote)
+            leaf.view.editPath(leaf.view.inlineTitleEl?.getClientRects().length ? leaf.view.inlineTitleEl : leaf.view.titleEl)
           return
         }
         catch (error) {
-          if (error.code !== 'PATH_CONFLICT')
+          if (code(error) !== 'PATH_CONFLICT')
             throw error
         }
       }
       throw new Error('生成的路径已被占用。可在博客模板的名称中使用 {{uniqueSuffix}} 自动编号。')
     }
     catch (error) {
-      void new Notice(error.message)
+      void new Notice(message(error))
     }
     finally {
       this.creating = false
@@ -724,4 +732,4 @@ class FileTree extends ItemView {
   }
 }
 
-module.exports = { TREE, FileTree }
+export { FileTree, TREE }

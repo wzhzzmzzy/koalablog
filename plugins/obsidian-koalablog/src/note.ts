@@ -1,32 +1,57 @@
-const { ItemView, MarkdownView, Modal, Notice, Scope, setIcon } = require('obsidian')
-const { installAttachments } = require('./attachments.cjs')
-const { editorText, RemoteDraft } = require('./draft.cjs')
-const { articleUrl, followLink } = require('./links.cjs')
-const { installPreview } = require('./preview.cjs')
+import type { ViewUpdate } from '@codemirror/view'
+import type { Menu, ViewStateResult, WorkspaceLeaf } from 'obsidian'
+import type Koalablog from './main'
+import type { Request } from './protocol'
+import { ItemView, MarkdownView, Modal, Notice, Scope, setIcon } from 'obsidian'
+import { installAttachments } from './attachments'
+import { editorText, RemoteDraft } from './draft'
+import { followLink } from './links'
+import { installPreview } from './preview'
+import { message } from './protocol'
+import { articleUrl } from './urls'
 
 const NOTE = 'koalablog-file'
 const COMPARE = 'koalablog-compare'
-function button(parent, text, action) {
+function button(parent: HTMLElement, text: string, action: () => void) {
   const element = parent.createEl('button', { text })
   element.onclick = action
   return element
 }
 
-function syncViews(draft, { content = false, title = false, origin } = {}) {
-  const text = content ? editorText(draft.text) : null
-  for (const view of draft.views) {
-    if (content && view !== origin && view.getViewData() !== text)
-      view.setViewData(text, false)
-    if (title)
-      view.refreshTitle()
-    view.update()
+export class SharedDraft extends RemoteDraft {
+  readonly views = new Set<RemoteNote>()
+
+  syncViews({ content = false, title = false, origin }: { content?: boolean, title?: boolean, origin?: RemoteNote } = {}) {
+    const text = content ? editorText(this.text) : undefined
+    for (const view of this.views) {
+      if (text !== undefined && view !== origin && view.getViewData() !== text)
+        view.setViewData(text, false)
+      if (title)
+        view.refreshTitle()
+      view.update()
+    }
   }
 }
 
 class RemoteNote extends MarkdownView {
-  constructor(leaf, plugin) {
+  draft: SharedDraft | null = null
+  siteId = ''
+  remoteId = 0
+  key = ''
+  edited = false
+  message = ''
+  unsaved?: boolean
+  pathCommit: Promise<boolean> | null = null
+  editingTitle: HTMLElement | null = null
+  originalPath = ''
+  request!: Request
+  preview: ReturnType<typeof installPreview>
+  attachments!: ReturnType<typeof installAttachments>
+  saveEl!: HTMLElement
+  webEl!: HTMLElement
+  webEditEl!: HTMLElement
+  constructor(leaf: WorkspaceLeaf, readonly plugin: Koalablog) {
     super(leaf)
-    this.plugin = plugin
     this.allowNoFile = true
     this.scope = this.scope || new Scope(this.app.scope)
     this.scope.register(['Mod'], 's', () => {
@@ -36,7 +61,7 @@ class RemoteNote extends MarkdownView {
       return false
     })
     this.registerDomEvent(
-      this.contentEl.ownerDocument.defaultView,
+      this.contentEl.win,
       'keydown',
       (event) => {
         if (event.isComposing || event.altKey || event.shiftKey || !event.composedPath().includes(this.contentEl))
@@ -56,11 +81,10 @@ class RemoteNote extends MarkdownView {
     // Obsidian's own source-mode command hardcodes the markdown view type.
     // Only redirect a mode change bearing this remote note's identity.
     const original = leaf.setViewState
-    const pluginView = this
-    const changeState = function (next, ...rest) {
-      if (next.type === 'markdown' && !next.state?.file && next.state?.siteId && next.state.siteId === pluginView.siteId && next.state.remoteId === pluginView.remoteId)
+    const changeState: WorkspaceLeaf['setViewState'] = (next, ...rest) => {
+      if (next.type === 'markdown' && !next.state?.file && next.state?.siteId && next.state.siteId === this.siteId && next.state.remoteId === this.remoteId)
         next = { ...next, type: NOTE }
-      return original.call(this, next, ...rest)
+      return original.call(leaf, next, ...rest)
     }
     leaf.setViewState = changeState
     this.register(() => {
@@ -82,9 +106,9 @@ class RemoteNote extends MarkdownView {
         trigger(token, destination)
       }
     }
-    for (const name of ['click', 'auxclick']) {
+    for (const name of ['click', 'auxclick'] as const) {
       this.registerDomEvent(this.contentEl, name, (event) => {
-        const link = event.target.closest?.('[data-koala-link], .cm-embed-block a.internal-link, .cm-embed-block a.external-link')
+        const link = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-koala-link], .cm-embed-block a.internal-link, .cm-embed-block a.external-link')
         if (!link || event.button > 1)
           return
         event.preventDefault()
@@ -117,7 +141,7 @@ class RemoteNote extends MarkdownView {
     return this.draft ? `${this.draft.file.path.slice(1)}.md` : ''
   }
 
-  async onSwitchView(event) {
+  async onSwitchView(event: MouseEvent) {
     event.preventDefault()
     const state = { ...this.getState(), mode: this.getMode() === 'preview' ? 'source' : 'preview' }
     const leaf = event.metaKey || event.ctrlKey ? this.app.workspace.getLeaf('split') : this.leaf
@@ -151,18 +175,18 @@ class RemoteNote extends MarkdownView {
     this.update()
   }
 
-  async setState(state, result) {
+  async setState(state: { siteId?: string, remoteId?: number, mode?: string, source?: boolean }, result: ViewStateResult) {
     const siteId = state.siteId ?? this.siteId
     const id = state.remoteId ?? this.remoteId
     if (!siteId || !Number.isSafeInteger(id) || id < 1)
       return
-    const same = siteId === this.siteId && id === this.remoteId && this.draft
+    const same = siteId === this.siteId && id === this.remoteId ? this.draft : null
     if (same) {
-      this.data = editorText(this.draft.text)
+      this.data = editorText(same.text)
     }
     await super.setState({ mode: state.mode ?? this.getMode(), source: state.source ?? this.editMode.sourceMode }, result)
     if (same) {
-      this.setViewData(editorText(this.draft.text), false)
+      this.setViewData(editorText(same.text), false)
       this.update()
       return
     }
@@ -171,7 +195,7 @@ class RemoteNote extends MarkdownView {
     this.closeComparison()
     const previous = this.draft
     previous?.views.delete(this)
-    if (previous && !previous.views.size && !previous.unsaved && !previous.busy)
+    if (previous && !previous.views.size && !previous.unsaved)
       this.plugin.drafts.delete(this.key)
     this.edited = false
     this.siteId = siteId
@@ -180,21 +204,24 @@ class RemoteNote extends MarkdownView {
     this.unsaved = undefined
     this.draft = null
     this.setViewData('', true)
+    const key = this.key
     this.message = '正在读取…'
     this.update()
     try {
       const client = await this.plugin.connection()
+      if (this.key !== key)
+        return
       if (client.siteId !== siteId)
         throw new Error('当前连接的站点与此标签不符。')
-      this.request = (route, options) => this.plugin.requestFor(siteId, route, options)
+      this.request = (route, options) => this.plugin.site.request(siteId, route, options)
       let draft = this.plugin.drafts.get(this.key)
       if (!draft) {
-        const file = await this.plugin.readFile(siteId, id)
-        if (this.siteId !== siteId || this.remoteId !== id)
+        const file = await this.plugin.site.readFile(siteId, id)
+        if (this.key !== key)
           return
         if (file.renderer !== 'markdown')
           throw new Error('当前编辑器仅支持 Markdown。')
-        draft = this.plugin.drafts.get(this.key) || new RemoteDraft(file)
+        draft = this.plugin.drafts.get(this.key) || new SharedDraft(file)
         this.plugin.drafts.set(this.key, draft)
       }
       draft.views.add(this)
@@ -204,12 +231,13 @@ class RemoteNote extends MarkdownView {
       this.refreshTitle()
     }
     catch (e) {
-      this.message = e.message
+      if (this.key === key)
+        this.message = message(e)
     }
     this.update()
   }
 
-  async openWeb(editor) {
+  async openWeb(editor: boolean) {
     if (!this.draft)
       return
     try {
@@ -219,7 +247,7 @@ class RemoteNote extends MarkdownView {
       await this.plugin.openExternal(articleUrl(this.plugin.config.siteUrl, this.draft.file, editor))
     }
     catch (error) {
-      void new Notice(error.message)
+      void new Notice(message(error))
     }
   }
 
@@ -242,7 +270,7 @@ class RemoteNote extends MarkdownView {
     }
   }
 
-  recordEdit(update) {
+  recordEdit(update: ViewUpdate) {
     const draft = this.draft
     if (!draft || this.currentMode !== this.editMode)
       return
@@ -250,7 +278,7 @@ class RemoteNote extends MarkdownView {
     if (text !== draft.text) {
       this.edited = true
       draft.text = text
-      syncViews(draft, { content: true, origin: this })
+      draft.syncViews({ content: true, origin: this })
     }
   }
 
@@ -269,8 +297,9 @@ class RemoteNote extends MarkdownView {
       this.unsaved = unsaved
       this.plugin.markUnsaved(this.siteId, d.file.id, unsaved)
     }
-    this.webEl.disabled = this.webEditEl.disabled = !d
-    this.saveEl.disabled = !d || busy
+    this.webEl.toggleAttribute('disabled', !d)
+    this.webEditEl.toggleAttribute('disabled', !d)
+    this.saveEl.toggleAttribute('disabled', !d || busy)
     this.saveEl.setAttribute('aria-busy', String(busy))
     const status = d?.busy
       ? '提交中'
@@ -287,7 +316,7 @@ class RemoteNote extends MarkdownView {
       this.plugin.statusEl.setText(label || '')
   }
 
-  async submit(newPath) {
+  async submit(newPath?: string): Promise<boolean> {
     if (newPath === undefined && this.pathCommit && !(await this.pathCommit))
       return false
     const d = this.draft
@@ -299,14 +328,15 @@ class RemoteNote extends MarkdownView {
     }
     this.message = ''
     const siteId = this.siteId
+    const key = this.key
     const before = d.file
     try {
       if (d.conflict)
         throw new Error('请先对照远端版本。')
       const result = d.save(this.request, newPath)
-      syncViews(d)
+      d.syncViews()
       const submitted = await result
-      syncViews(d, { content: true, title: before.path !== d.file.path })
+      d.syncViews({ content: true, title: before.path !== d.file.path })
       if (submitted) {
         if (newPath !== undefined)
           void new Notice(`路径已保存 · ${d.file.path}`)
@@ -320,18 +350,18 @@ class RemoteNote extends MarkdownView {
       return true
     }
     catch (e) {
-      this.message = e.message
-      void new Notice(e.message)
+      this.message = message(e)
+      void new Notice(message(e))
       if (d.conflict && d.views.has(this))
         void this.compare()
       return false
     }
     finally {
-      syncViews(d)
-      if (!d.views.size && this.plugin.drafts.get(this.key) === d) {
+      d.syncViews()
+      if (!d.views.size && this.plugin.drafts.get(key) === d) {
         this.plugin.markUnsaved(siteId, d.file.id, d.unsaved)
         if (!d.unsaved)
-          this.plugin.drafts.delete(this.key)
+          this.plugin.drafts.delete(key)
       }
     }
   }
@@ -346,25 +376,25 @@ class RemoteNote extends MarkdownView {
       this.selectName(el)
   }
 
-  selectName(el) {
+  selectName(el: HTMLElement) {
     const text = el.firstChild
     if (!text || text.nodeType !== 3)
       return
     const range = el.ownerDocument.createRange()
-    range.setStart(text, text.textContent.lastIndexOf('/') + 1)
-    range.setEnd(text, text.length)
+    range.setStart(text, (text.textContent ?? '').lastIndexOf('/') + 1)
+    range.setEnd(text, text.textContent?.length ?? 0)
     const selection = el.ownerDocument.getSelection()
-    selection.removeAllRanges()
-    selection.addRange(range)
+    selection?.removeAllRanges()
+    selection?.addRange(range)
   }
 
-  bindPath(el) {
+  bindPath(el: HTMLElement) {
     el.contentEditable = 'plaintext-only'
     el.setAttribute('aria-label', '编辑博客路径')
     this.registerDomEvent(el, 'focus', (event) => {
       event.stopImmediatePropagation()
       const draft = this.draft
-      if (!draft || draft.busy || draft.pending || draft.conflict) {
+      if (!draft?.canSubmit) {
         el.blur()
         return
       }
@@ -377,7 +407,7 @@ class RemoteNote extends MarkdownView {
       this.selectName(el)
     }, true)
     // Obsidian's built-in title listeners rename a Vault file.
-    for (const type of ['input', 'paste'])
+    for (const type of ['input', 'paste'] as const)
       this.registerDomEvent(el, type, event => event.stopImmediatePropagation(), true)
     this.registerDomEvent(el, 'keydown', (event) => {
       event.stopImmediatePropagation()
@@ -392,7 +422,7 @@ class RemoteNote extends MarkdownView {
       event.stopImmediatePropagation()
       const selection = el.ownerDocument.getSelection()
       if (selection?.anchorNode && el.contains(selection.anchorNode))
-        selection.removeAllRanges()
+        selection?.removeAllRanges()
       const value = el.textContent.trim()
       const original = this.originalPath
       const edited = this.editingTitle === el
@@ -410,19 +440,19 @@ class RemoteNote extends MarkdownView {
     }, true)
   }
 
-  onPaneMenu(menu, source) {
+  onPaneMenu(menu: Menu, source: string) {
     super.onPaneMenu(menu, source)
     for (const [title, icon, action] of [
       ['对照远端', 'columns-2', () => this.compare()],
       ['插入私密附件', 'paperclip', () => this.attachments.insert()],
       ['查看附件', 'image', () => this.attachments.show()],
-    ])
+    ] as const)
       menu.addItem(item => item.setTitle(title).setIcon(icon).onClick(action))
   }
 
   closeComparison() {
     for (const leaf of this.app.workspace.getLeavesOfType(COMPARE)) {
-      if (leaf.view.note === this)
+      if (leaf.view instanceof ComparisonView && leaf.view.note === this)
         leaf.detach()
     }
   }
@@ -435,11 +465,13 @@ class RemoteNote extends MarkdownView {
     const leaf = workspace.getLeavesOfType(COMPARE)[0] || workspace.getRightLeaf(false)
     if (!leaf)
       return
-    let sequence
+    let sequence: number | undefined
     try {
       if (leaf.view.getViewType() !== COMPARE)
         await leaf.setViewState({ type: COMPARE })
       const panel = leaf.view
+      if (!(panel instanceof ComparisonView))
+        return
       sequence = ++panel.sequence
       panel.note = this
       const detail = panel.body
@@ -448,7 +480,7 @@ class RemoteNote extends MarkdownView {
       await workspace.revealLeaf(leaf)
       const baseline = d.file
       const attempt = d.pending
-      const remote = await this.plugin.readFile(this.siteId, this.remoteId)
+      const remote = await this.plugin.site.readFile(this.siteId, this.remoteId)
       if (sequence !== panel.sequence || d !== this.draft)
         return
       if (d.busy || baseline !== d.file || attempt !== d.pending) {
@@ -460,12 +492,12 @@ class RemoteNote extends MarkdownView {
       detail.createEl('pre', { text: remote.content })
       if (attempt) {
         detail.createEl('strong', { text: '提交待确认' })
-        detail.createEl('pre', { text: attempt.json.content ?? attempt.json.path })
+        detail.createEl('pre', { text: attempt.method === 'PUT' ? attempt.json.content : attempt.json.path })
       }
       detail.createEl('strong', { text: '当前编辑稿' })
       detail.createEl('pre', { text: d.text })
       const reviewed = { text: d.text, file: d.file, pending: d.pending }
-      const resolve = (keep) => {
+      const resolve = (keep: boolean) => {
         if (sequence !== panel.sequence || d !== this.draft || d.busy)
           return
         if (d.text !== reviewed.text || d.file !== reviewed.file || d.pending !== reviewed.pending) {
@@ -473,22 +505,18 @@ class RemoteNote extends MarkdownView {
           return this.compare()
         }
         void this.plugin.updateTreeFile(this.siteId, d.file, remote)
-        d.file = remote
-        d.pending = null
-        d.conflict = false
-        if (!keep)
-          d.text = remote.content
+        d.reconcile(remote, keep)
         leaf.detach()
-        syncViews(d, { content: true, title: true })
+        d.syncViews({ content: true, title: true })
       }
       button(detail, '保留编辑稿，以所见版本为基准', () => resolve(true))
       button(detail, '采用所见远端版本', () => resolve(false))
     }
     catch (e) {
-      if (leaf.view.note === this && leaf.view.sequence === sequence)
-        leaf.view.body.setText(e.message)
+      if (leaf.view instanceof ComparisonView && leaf.view.note === this && leaf.view.sequence === sequence)
+        leaf.view.body.setText(message(e))
       else if (sequence === undefined)
-        void new Notice(e.message)
+        void new Notice(message(e))
     }
   }
 
@@ -498,11 +526,13 @@ class RemoteNote extends MarkdownView {
     d?.views.delete(this)
     this.draft = null
     this.preview.clear()
+    const key = this.key
+    this.key = ''
     await super.onClose()
-    if (!d || d.views.size || this.plugin.drafts.get(this.key) !== d)
+    if (!d || d.views.size || this.plugin.drafts.get(key) !== d)
       return
-    if (!d.dirty && !d.pending && !d.conflict && !d.busy) {
-      this.plugin.drafts.delete(this.key)
+    if (!d.unsaved) {
+      this.plugin.drafts.delete(key)
       return
     }
     if (this.plugin.unloading)
@@ -514,17 +544,18 @@ class RemoteNote extends MarkdownView {
       modal.close()
       void this.plugin.openFile(this.siteId, this.remoteId)
     })
-    if (!d.pending && !d.busy && !d.conflict) {
+    if (d.canSubmit) {
       button(modal.contentEl, '保存到博客', async () => {
         modal.close()
         const leaf = await this.plugin.openFile(this.siteId, this.remoteId)
-        await leaf.view.submit()
+        if (leaf.view instanceof RemoteNote)
+          await leaf.view.submit()
       })
     }
     if (!d.busy) {
       button(modal.contentEl, '放弃编辑稿', () => {
-        if (!d.views.size && this.plugin.drafts.get(this.key) === d) {
-          this.plugin.drafts.delete(this.key)
+        if (!d.views.size && this.plugin.drafts.get(key) === d) {
+          this.plugin.drafts.delete(key)
           this.plugin.markUnsaved(this.siteId, d.file.id, false)
         }
         modal.close()
@@ -534,6 +565,8 @@ class RemoteNote extends MarkdownView {
   }
 }
 class ComparisonView extends ItemView {
+  body!: HTMLElement
+  note: RemoteNote | null = null
   sequence = 0
   getViewType() { return COMPARE }
   getDisplayText() { return '对照远端' }
@@ -554,4 +587,4 @@ class ComparisonView extends ItemView {
     this.note = null
   }
 }
-module.exports = { NOTE, COMPARE, ComparisonView, RemoteNote }
+export { COMPARE, ComparisonView, NOTE, RemoteNote }

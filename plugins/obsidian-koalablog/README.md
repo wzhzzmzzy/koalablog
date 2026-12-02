@@ -28,6 +28,12 @@ Obsidian 插件和命令行共用 `/api/sync`。从 0.1.0 升级时，先部署�
 
 Svelte 文件在目录中显示为灰色，可在 Koalablog 网页编辑器中编辑。
 
+## 维护插件
+
+从 `src/main.ts` 进入插件。打开文章时，`connection.ts` 读取远端数据，`protocol.ts` 校验文件、目录和版本。编辑器将实际输入写进 `draft.ts` 的草稿；`note.ts` 将同一篇文章的改动显示到它的所有标签。保存时只提交按下保存键时的正文和版本，等回执的过程中仍可输入。Obsidian 的私有接口类型和原生预览适配在 `host.ts`、`preview.ts` 中。
+
+从仓库根目录运行 `pnpm --filter obsidian-koalablog typecheck` 可以单独检查类型。`pnpm --filter obsidian-koalablog test` 直接测试 TS 源码。`build` 先做同样的类型检查，再生成 CommonJS 入口和安装包。
+
 ## 验证实时预览
 
 安装桌面版 Obsidian 后，在仓库根目录执行 `pnpm --filter obsidian-koalablog build` 和 `pnpm --filter obsidian-koalablog test:layout`。测试会新开临时 Vault，用同一份 Markdown 比较原生笔记和博客文章的文字位置与尺寸。macOS 默认使用「应用程序」中的 Obsidian，其他安装位置可通过 `OBSIDIAN_BINARY` 指定。将 `KOALA_TEST_THEME` 设为已安装的主题目录，可以复测该主题。

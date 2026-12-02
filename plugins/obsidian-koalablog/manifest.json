@@ -1,7 +1,7 @@
 {
   "id": "koalablog",
   "name": "Koalablog",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "minAppVersion": "1.15.1",
   "description": "在 Obsidian 中编辑远端 Koalablog 文章。",
   "author": "Koalablog",

@@ -10,7 +10,7 @@ const os = require('node:os')
 const path = require('node:path')
 const process = require('node:process')
 const { test } = require('node:test')
-const { createTransport } = require('./transport.cjs')
+const { createTransport } = require('./src/transport.ts')
 
 // Node loads additional trusted certificates only at process startup.
 if (process.argv[2] !== '--trusted-child') {
@@ -40,7 +40,7 @@ if (process.argv[2] !== '--trusted-child') {
     )
     const env = { ...process.env, NODE_EXTRA_CA_CERTS: path.join(dir, 'cert.pem') }
     delete env.NODE_TEST_CONTEXT
-    const result = spawnSync(process.execPath, [__filename, '--trusted-child', dir], {
+    const result = spawnSync(process.execPath, ['--import', 'tsx', __filename, '--trusted-child', dir], {
       env,
       encoding: 'utf8',
       timeout: 60000,

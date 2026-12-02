@@ -1,3 +1,4 @@
+const { execFileSync } = require('node:child_process')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const process = require('node:process')
@@ -5,12 +6,15 @@ const { build } = require('esbuild')
 const { zipSync } = require('fflate')
 
 async function main() {
+  execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '--noEmit', '-p', path.join(__dirname, 'tsconfig.json')], { stdio: 'inherit' })
   const outdir = path.join(__dirname, 'dist', 'koalablog')
   await build({
     absWorkingDir: __dirname,
-    entryPoints: ['main.js'],
+    entryPoints: ['src/main.ts'],
     outdir,
     bundle: true,
+    // Obsidian loads the constructor directly with require().
+    footer: { js: 'module.exports = module.exports.default;' },
     inject: ['./node-timers.mjs'],
     platform: 'node',
     format: 'cjs',

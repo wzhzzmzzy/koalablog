@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { EditorState } = require('@codemirror/state')
-const { RemoteDraft } = require('./draft.cjs')
+const { RemoteDraft } = require('./src/draft.ts')
 
 const article = { id: 7, path: '/旧址', revision: 2, content: '已发布', private: false, renderer: 'markdown' }
 function ack(fields) {
@@ -77,4 +77,19 @@ test('编辑和撤销保留原始混合换行，未编辑区间逐字不变', ()
   draft.text = draft.textAfterEdit(undo)
   assert.equal(draft.text, draft.file.content)
   assert.equal(draft.dirty, false)
+})
+
+test('不完整、错文章或过期的成功回执只允许对照，不能覆盖编辑稿或重发', async () => {
+  for (const file of [
+    { ...article, content: undefined, revision: 3 },
+    { ...article, id: 99, revision: 3 },
+    { ...article, revision: 2 },
+  ]) {
+    const draft = new RemoteDraft(article)
+    draft.text = '待确认的正文'
+    await assert.rejects(draft.save(async () => ({ status: 200, data: { file } })))
+    assert.equal(draft.file, article)
+    assert.equal(draft.pending.json.content, draft.text)
+    await assert.rejects(draft.save(() => assert.fail('不能自动重发')), /对照远端/)
+  }
 })
