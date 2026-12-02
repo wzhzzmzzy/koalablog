@@ -59,6 +59,16 @@ function listAttachments(text, siteUrl) {
   return paths
 }
 
+async function readImage(request, route, signal) {
+  const { status, data, contentType } = await request(route, { responseType: 'bytes', signal })
+  if (status !== 200)
+    throw new Error(`无法读取附件，站点返回 HTTP ${status}`)
+  const type = (contentType || '').split(';')[0].trim().toLowerCase()
+  if (!imageExtensions.has(type))
+    throw new Error('此格式暂不支持图片预览。')
+  return { data, type }
+}
+
 function installAttachments(view, notify) {
   const { Modal } = require('obsidian')
   let openModal
@@ -70,6 +80,8 @@ function installAttachments(view, notify) {
     const request = view.request
     if (!draft || !request)
       return notify('请先打开博客文章。')
+    if (view.getMode() === 'preview')
+      return notify('请切到编辑视图插入附件。')
     for (const file of files) {
       try {
         const before = view.getViewData()
@@ -78,6 +90,10 @@ function installAttachments(view, notify) {
         const markdown = await uploadAttachment(request, file)
         if (view.draft !== draft)
           return notify('附件已上传，原文章已关闭。')
+        if (view.getMode() === 'preview')
+          await view.leaf.setViewState({ type: view.getViewType(), state: { ...view.getState(), mode: 'source' } })
+        if (view.draft !== draft)
+          return
         if (view.getViewData() === before)
           view.editor.replaceRange(markdown, from, to)
         else view.editor.replaceRange(markdown, view.editor.getCursor('to'))
@@ -156,19 +172,9 @@ function installAttachments(view, notify) {
         pending = controller
         preview.setText('正在读取…')
         try {
-          const { status, data, contentType } = await request(route, {
-            responseType: 'bytes',
-            signal: controller.signal,
-          })
+          const { data, type } = await readImage(request, route, controller.signal)
           if (controller.signal.aborted)
             return
-          if (status !== 200)
-            throw new Error(`无法读取附件，站点返回 HTTP ${status}`)
-          const type = (contentType || '').split(';')[0].trim().toLowerCase()
-          if (!imageExtensions.has(type)) {
-            preview.setText(`${label} · ${data.length} 字节 · 此格式暂不支持预览`)
-            return
-          }
           objectUrl = win.URL.createObjectURL(new win.Blob([data], { type }))
           preview.empty()
           const image = preview.createEl('img', { attr: { alt: label, src: objectUrl } })
@@ -192,4 +198,4 @@ function installAttachments(view, notify) {
   return { insert: () => fileInput.click(), show, close: () => openModal?.close() }
 }
 
-module.exports = { installAttachments, uploadAttachment, listAttachments }
+module.exports = { installAttachments, uploadAttachment, listAttachments, attachmentRoute, readImage }

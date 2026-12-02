@@ -38,3 +38,21 @@
 .koala-comparison button:not(.clickable-icon) { margin-block-end: var(--size-4-2); }
 .koala-tree [aria-disabled="true"] { color: var(--text-faint); cursor: default; }
 .koala-tree [aria-disabled="true"]:hover { color: var(--text-faint); background: transparent; }
+.koala-tree .nav-file-title.koala-unsaved::after {
+  content: "";
+  flex: 0 0 7px;
+  height: 7px;
+  margin-inline: auto 4px;
+  border-radius: 50%;
+  background: var(--color-yellow, #e7ad37);
+}
+.workspace-leaf-content[data-type="koalablog-file"] .view-action.koala-unsaved {
+  color: var(--text-on-accent);
+  background: var(--interactive-accent);
+}
+.koala-reading-container { overflow-y: auto; }
+.koala-reading-container > .markdown-preview-view { display: none; }
+.koala-reading { max-width: var(--file-line-width); margin: 0 auto; padding: var(--file-margins); user-select: text; }
+.koala-live-block > :first-child { margin-top: 0; }
+.koala-live-block > :last-child { margin-bottom: 0; }
+.koala-image img { max-width: 100%; height: auto; vertical-align: middle; }

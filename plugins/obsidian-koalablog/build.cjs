@@ -14,7 +14,7 @@ async function main() {
     platform: 'node',
     format: 'cjs',
     target: 'node22',
-    external: ['obsidian', 'electron'],
+    external: ['obsidian', 'electron', '@codemirror/state', '@codemirror/view'],
   })
   for (const name of ['manifest.json', 'styles.css'])
     await fs.copyFile(path.join(__dirname, name), path.join(outdir, name))

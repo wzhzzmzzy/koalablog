@@ -12,6 +12,10 @@ class RemoteDraft {
     return this.text !== this.file.content
   }
 
+  get unsaved() {
+    return this.dirty || Boolean(this.pending) || this.conflict
+  }
+
   async save(request, newPath) {
     if (this.busy || this.conflict)
       return false
