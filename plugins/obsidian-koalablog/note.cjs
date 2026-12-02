@@ -102,6 +102,9 @@ class RemoteNote extends MarkdownView {
     }
   }
 
+  // Vault files belong to their registered native view, even when this tab is active.
+  canAcceptExtension() { return false }
+
   canShowProperties() { return false }
 
   get path() {
