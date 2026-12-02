@@ -1,5 +1,5 @@
 const { Notice, Plugin, PluginSettingTab, Setting } = require('obsidian')
-const { NOTE, COMPARE, ComparisonView, RemoteNote } = require('./note.cjs')
+const { NOTE, COMPARE, ComparisonView, RemoteNote, capturePendingEdit } = require('./note.cjs')
 const { createTransport, DEFAULT_PROXY_URL } = require('./transport.cjs')
 const { TREE, FileTree } = require('./tree.cjs')
 
@@ -75,6 +75,7 @@ module.exports = class Koalablog extends Plugin {
     this.drafts = new Map()
     this.creates = new Map()
     this.opening = new Map()
+    this.deleting = new Set()
     this.statusEl = this.addStatusBarItem()
     this.statusEl.setAttribute('role', 'status')
     this.registerView(COMPARE, leaf => new ComparisonView(leaf))
@@ -147,7 +148,7 @@ module.exports = class Koalablog extends Plugin {
     try {
       if (
         switching
-        && ([...this.creates.values()].includes('sending')
+        && (this.deleting.size || [...this.creates.values()].includes('sending')
           || [...this.drafts.values()].some(d => d.dirty || d.pending || d.busy || d.conflict))
       ) {
         throw new Error('当前站点仍有编辑稿或待确认提交，请先保存或对账。')
@@ -222,21 +223,23 @@ module.exports = class Koalablog extends Plugin {
     })
   }
 
-  async openFile(siteId, id) {
+  async openFile(siteId, id, destination) {
     const key = `${siteId}/${id}`
-    if (this.opening.has(key))
-      return this.opening.get(key)
-    const open = async () => {
-      const existing = this.findNote(key)
-      const leaf = existing || this.app.workspace.getLeaf('tab')
+    const workspace = this.app.workspace
+    const open = async (existing) => {
+      const leaf = existing || workspace.getLeaf(destination || 'tab')
       if (!existing)
         await leaf.setViewState({ type: NOTE, active: true, state: { siteId, remoteId: id } })
-      await this.app.workspace.revealLeaf(leaf)
-      this.app.workspace.setActiveLeaf(leaf, { focus: true })
+      await workspace.revealLeaf(leaf)
+      workspace.setActiveLeaf(leaf, { focus: true })
       leaf.view.editor?.focus()
       return leaf
     }
-    this.opening.set(key, open())
+    if (destination)
+      return open()
+    if (this.opening.has(key))
+      return this.opening.get(key)
+    this.opening.set(key, open(this.findNote(key)))
     try {
       return await this.opening.get(key)
     }
@@ -298,14 +301,24 @@ module.exports = class Koalablog extends Plugin {
   async renameFile(siteId, entry, path) {
     if (entry.path === path)
       return
-    const view = this.findNote(`${siteId}/${entry.id}`)?.view
-    if (view?.draft) {
-      if (view.draft.file.revision !== entry.revision) {
+    const key = `${siteId}/${entry.id}`
+    if (this.deleting.has(key))
+      throw new Error('正在移入回收站。')
+    const draft = this.drafts.get(key)
+    if (draft) {
+      if (draft.file.revision !== entry.revision) {
         await this.refreshTree()
         throw new Error('文件已更新，请核对路径后重试。')
       }
-      if (!(await view.submit(path)))
-        throw new Error(view.message || '路径未提交，请核对当前编辑状态。')
+      const view = draft.views.values().next().value
+      if (view) {
+        if (!(await view.submit(path)))
+          throw new Error(view.message || '路径未提交，请核对当前编辑状态。')
+        return
+      }
+      if (!(await draft.save((route, options) => this.requestFor(siteId, route, options), path)))
+        throw new Error('路径未提交，请核对当前编辑状态。')
+      await this.refreshTree()
       return
     }
     const { status, data } = await this.requestFor(siteId, `/api/sync/files/${entry.id}`, {
@@ -313,12 +326,13 @@ module.exports = class Koalablog extends Plugin {
       json: { path, baseRevision: entry.revision },
     })
     if (status === 200 && data?.file?.id === entry.id) {
-      const opened = this.findNote(`${siteId}/${entry.id}`)?.view
-      const draft = opened?.draft
+      const draft = this.drafts.get(key)
       if (draft?.file.revision === entry.revision && !draft.busy && !draft.pending) {
         draft.file = { ...draft.file, ...data.file }
-        opened.refreshTitle()
-        opened.update()
+        for (const view of draft.views) {
+          view.refreshTitle()
+          view.update()
+        }
       }
       await this.refreshTree()
       return
@@ -330,6 +344,46 @@ module.exports = class Koalablog extends Plugin {
     if (status === 409 && data?.error === 'path_conflict')
       throw new Error('目标路径已占用。')
     throw responseError(status)
+  }
+
+  async trashFile(siteId, entry) {
+    const key = `${siteId}/${entry.id}`
+    if (this.deleting.has(key))
+      return
+    const draft = this.drafts.get(key)
+    capturePendingEdit(draft)
+    if (draft?.dirty || draft?.pending || draft?.busy || draft?.conflict)
+      throw new Error('这篇文章还有编辑稿或待确认的保存，请先处理后再删除。')
+
+    this.deleting.add(key)
+    try {
+      const { status, data } = await this.requestFor(siteId, `/api/sync/files/${entry.id}`, {
+        method: 'DELETE',
+        json: { baseRevision: entry.revision },
+      })
+      if (status === 409 && data?.error === 'source_conflict')
+        throw new Error('文件已有更新，请核对后重新删除。')
+      if (status !== 200 || data?.file?.id !== entry.id)
+        throw responseError(status)
+      const current = this.drafts.get(key)
+      capturePendingEdit(current)
+      if (current?.dirty) {
+        void new Notice('文章已移入回收站。删除期间输入的文字仍在编辑稿中，请先复制或在网页后台恢复文章。')
+      }
+      else {
+        for (const leaf of this.app.workspace.getLeavesOfType(NOTE)) {
+          const state = leaf.getViewState().state
+          if (state?.siteId === siteId && state.remoteId === entry.id)
+            leaf.detach()
+        }
+        this.drafts.delete(key)
+        void new Notice(`已移入博客回收站 · ${entry.path}`)
+      }
+    }
+    finally {
+      this.deleting.delete(key)
+      await this.refreshTree()
+    }
   }
 
   onunload() {

@@ -1,4 +1,4 @@
-const { ItemView, Menu, Notice, setIcon } = require('obsidian')
+const { ItemView, Menu, Modal, Notice, setIcon } = require('obsidian')
 
 const { creationCandidates, readTemplates, selectTemplateByPrefix, TemplatePicker } = require('./templates.cjs')
 
@@ -201,7 +201,7 @@ class FileTree extends ItemView {
       row.tabIndex = 0
     }
     const siteId = this.siteId
-    const open = () => this.plugin.openFile(siteId, entry.id).catch(error => void new Notice(error.message))
+    const open = destination => this.plugin.openFile(siteId, entry.id, destination).catch(error => void new Notice(error.message))
     let toggle
     if (directory) {
       const group = item.createDiv({ cls: 'tree-item-children nav-folder-children', attr: { role: 'group' } })
@@ -266,10 +266,36 @@ class FileTree extends ItemView {
         add('在此新建文章', 'edit', () => this.create(entry.path))
       }
       else {
-        add('打开', 'file', open)
+        add('打开', 'file', () => open())
+        add('在新标签页中打开', 'file-plus', () => open('tab'))
+        add('在新标签组中打开', 'separator-vertical', () => open('split'))
+        add('在新窗口中打开', 'external-link', () => open('window'))
+        menu.addSeparator()
+        add('重命名', 'pencil', () => this.renameInTree(row, entry))
+        add('删除', 'trash-2', () => this.confirmTrash(siteId, { ...entry }))
       }
       menu.showAtMouseEvent(event)
     }
+  }
+
+  confirmTrash(siteId, entry) {
+    const modal = new Modal(this.app)
+    modal.setTitle('移入博客回收站？')
+    modal.contentEl.createEl('p', { text: `${entry.path} 将从博客移除。可以在网页后台的回收站恢复。` })
+    const buttons = modal.contentEl.createDiv({ cls: 'modal-button-container' })
+    const cancel = buttons.createEl('button', { text: '取消' })
+    cancel.onclick = () => modal.close()
+    buttons.createEl('button', { cls: 'mod-warning', text: '移入回收站' }).onclick = async () => {
+      modal.close()
+      try {
+        await this.plugin.trashFile(siteId, entry)
+      }
+      catch (error) {
+        void new Notice(error.message)
+      }
+    }
+    modal.open()
+    cancel.focus()
   }
 
   updateRevision(file) {
