@@ -1,3 +1,4 @@
+const { Buffer } = require('node:buffer')
 const { ItemView, Menu, Modal, Notice, setIcon } = require('obsidian')
 
 const { creationCandidates, readTemplates, selectTemplateByPrefix, TemplatePicker } = require('./templates.cjs')
@@ -12,6 +13,11 @@ function spin(icon, loading) {
   setIcon(icon, loading ? 'loader-circle' : 'right-triangle')
 }
 
+// SQLite orders directories first, then paths by UTF-8 bytes.
+function comparePaths(a, b) {
+  return Number(b.endsWith('/')) - Number(a.endsWith('/')) || Buffer.compare(Buffer.from(a), Buffer.from(b))
+}
+
 class FileTree extends ItemView {
   constructor(leaf, plugin) {
     super(leaf)
@@ -19,6 +25,7 @@ class FileTree extends ItemView {
     this.expanded = new Set()
     this.loadId = 0
     this.files = new WeakMap()
+    this.branches = new Map()
   }
 
   getViewType() {
@@ -45,6 +52,10 @@ class FileTree extends ItemView {
     action('layout-template', '从模板新建', () => this.chooseTemplate())
     action('refresh-cw', '刷新目录', () => this.refresh())
     this.dropOn(tools, '/')
+    this.progress = this.contentEl.createDiv({
+      cls: 'koala-tree-progress',
+      attr: { 'role': 'progressbar', 'aria-label': '正在刷新博客目录', 'hidden': '' },
+    })
     this.list = this.contentEl.createDiv({
       cls: 'nav-files-container',
       attr: { 'role': 'tree', 'aria-label': '博客文件' },
@@ -68,99 +79,209 @@ class FileTree extends ItemView {
     await this.refresh()
   }
 
+  branch(prefix, container, arrow) {
+    const footer = container.createDiv({ attr: { role: 'status' } })
+    const branch = { prefix, container, arrow, footer, items: new Map(), pages: 0, cursor: '', version: 0 }
+    this.branches.set(prefix, branch)
+    return branch
+  }
+
   async refresh() {
     if (!this.list)
       return
-    const load = ++this.loadId
-    this.dragged = null
-    this.list.empty()
-    const progress = this.list.createDiv({ cls: 'koala-tree-progress', attr: { 'role': 'status', 'aria-label': '正在连接博客' } })
-    spin(progress, true)
+    const refresh = this.refreshToken = Symbol('tree refresh')
+    this.progress.hidden = false
+    this.list.setAttribute('aria-busy', 'true')
     try {
       const { siteId } = await this.plugin.connection()
-      if (load !== this.loadId)
+      if (refresh !== this.refreshToken)
         return
-      if (this.siteId !== siteId)
+      if (this.siteId !== siteId) {
+        ++this.loadId
+        this.siteId = siteId
+        this.dragged = null
         this.expanded.clear()
-      this.siteId = siteId
-      this.list.empty()
-      await this.page(this.list, '/', load)
+        this.branches.clear()
+        this.list.empty()
+        this.branch('/', this.list)
+      }
+      // Keep every loaded page in place until its replacement is ready.
+      const branches = [...this.branches.values()].filter(b => b.prefix === '/' || b.pages || b.reading)
+      for (const branch of branches) {
+        if (refresh !== this.refreshToken)
+          return
+        if (this.branches.get(branch.prefix) === branch)
+          await this.read(branch)
+      }
     }
     catch (error) {
-      if (load === this.loadId) {
-        this.siteId = null
-        this.list.setText(error.message)
+      if (refresh === this.refreshToken)
+        void new Notice(error.message)
+    }
+    finally {
+      if (refresh === this.refreshToken) {
+        this.progress.hidden = true
+        this.list.removeAttribute('aria-busy')
       }
     }
   }
 
   async onClose() {
     ++this.loadId
+    this.refreshToken = null
+    this.branches.clear()
     this.siteId = null
   }
 
-  async page(container, prefix, load, cursor = '', arrow) {
-    const status = container.createDiv({ attr: { role: 'status' } })
-    if (arrow) {
-      spin(arrow, true)
-      arrow.parentElement.setAttribute('aria-busy', 'true')
-    }
-    else {
-      status.setAttribute('aria-label', '正在读取目录')
-      spin(status, true)
-    }
-    const next = (text, cursorToLoad) => {
-      status.empty()
-      status.removeClass('koala-loading')
-      status.removeAttribute('aria-label')
-      status.createEl('button', { text }).onclick = () => {
-        status.remove()
-        void this.page(container, prefix, load, cursorToLoad, arrow)
-      }
-    }
+  async read(branch, more = false) {
+    const token = branch.reading = Symbol('directory request')
+    const current = () => branch.reading === token && this.branches.get(branch.prefix) === branch
+    const count = more ? 1 : Math.max(1, branch.pages)
+    if (branch.arrow && !branch.pages)
+      spin(branch.arrow, true)
     try {
-      const params = new URLSearchParams({ prefix, order: 'folders-first' })
-      if (cursor)
-        params.set('cursor', cursor)
-      const { status: http, data } = await this.plugin.requestFor(this.siteId, `/api/sync/files?${params}`)
-      if (load !== this.loadId)
-        return
-      if (http !== 200 || !Array.isArray(data?.entries))
-        throw new Error(`目录读取失败（${http}）`)
-      for (const entry of data.entries) this.row(container, entry, load)
-      if (data.nextCursor) {
-        container.append(status)
-        next('加载更多', data.nextCursor)
-      }
-      else if (!data.entries.length && !cursor) {
-        status.removeClass('koala-loading')
-        status.removeAttribute('aria-label')
-        status.setText('此目录为空')
-      }
-      else {
-        status.remove()
+      // A write can finish while a listing is travelling back from the server.
+      // Re-read only this directory if that snapshot predates a local change.
+      while (current()) {
+        const version = branch.version
+        const entries = []
+        let pages = 0
+        let cursor = more ? branch.cursor : ''
+        do {
+          const params = new URLSearchParams({ prefix: branch.prefix, order: 'folders-first' })
+          if (cursor)
+            params.set('cursor', cursor)
+          const { status, data } = await this.plugin.requestFor(this.siteId, `/api/sync/files?${params}`)
+          if (!current())
+            return
+          if (status !== 200 || !Array.isArray(data?.entries))
+            throw new Error(`目录读取失败（${status}）`)
+          entries.push(...data.entries)
+          cursor = data.nextCursor || ''
+          pages++
+        } while (cursor && pages < count && version === branch.version)
+        if (version !== branch.version)
+          continue
+        if (!more) {
+          const paths = new Set(entries.map(entry => entry.path))
+          for (const path of branch.items.keys()) {
+            if (!paths.has(path))
+              this.remove(branch, path)
+          }
+        }
+        for (const entry of entries)
+          this.put(branch, entry)
+        branch.cursor = cursor
+        branch.pages = more ? branch.pages + pages : pages
+        branch.error = null
+        this.footer(branch)
+        this.ensureTabStop()
+        break
       }
     }
     catch (error) {
-      if (load === this.loadId)
-        next(`${error.message} · 重试`, cursor)
-    }
-    finally {
-      if (arrow) {
-        spin(arrow, false)
-        arrow.parentElement.removeAttribute('aria-busy')
+      if (current()) {
+        branch.error = { message: error.message, more }
+        this.footer(branch)
       }
     }
+    finally {
+      if (current()) {
+        branch.reading = null
+        if (branch.arrow)
+          spin(branch.arrow, false)
+      }
+    }
+  }
+
+  footer(branch) {
+    const { footer, error } = branch
+    if (error || branch.cursor) {
+      const label = error ? `${error.message} · 重试` : '加载更多'
+      let button = footer.firstElementChild
+      if (!button) {
+        footer.empty()
+        button = footer.createEl('button')
+        button.onclick = () => {
+          button.disabled = true
+          void this.read(branch, branch.error?.more ?? true)
+        }
+      }
+      if (button.textContent !== label)
+        button.setText(label)
+      button.disabled = false
+    }
+    else {
+      const label = branch.pages && !branch.items.size ? '此目录为空' : ''
+      if (footer.textContent !== label)
+        footer.setText(label)
+    }
+  }
+
+  ensureTabStop() {
+    if (!this.list.querySelector('[tabindex="0"]'))
+      this.list.querySelector('[role=treeitem]:not([aria-disabled=true])')?.setAttribute('tabindex', '0')
+  }
+
+  remove(branch, path) {
+    const record = branch.items.get(path)
+    if (!record)
+      return
+    const child = this.branches.get(path)
+    if (child) {
+      for (const nested of child.items.keys()) this.remove(child, nested)
+      this.branches.delete(path)
+      this.expanded.delete(path)
+    }
+    record.item.remove()
+    branch.items.delete(path)
+  }
+
+  put(branch, entry) {
+    let record = branch.items.get(entry.path)
+    if (record && (record.entry.id !== entry.id || record.entry.renderer !== entry.renderer)) {
+      this.remove(branch, entry.path)
+      record = null
+    }
+    if (record) {
+      if (entry.kind !== 'directory' && entry.revision >= record.entry.revision) {
+        if (entry.private !== record.entry.private)
+          this.fileTitle(record.item.firstElementChild, entry)
+        Object.assign(record.entry, entry)
+      }
+      return
+    }
+    const item = this.row(branch.container, entry, this.loadId)
+    branch.items.set(entry.path, { item, entry })
+    this.position(branch, item, entry.path)
+  }
+
+  position(branch, item, path) {
+    // Pages normally append in server order. Local changes can land anywhere.
+    let next = branch.footer
+    for (let prev = next.previousElementSibling; prev; prev = prev.previousElementSibling) {
+      if (prev === item)
+        continue
+      if (comparePaths(prev.firstElementChild.dataset.path, path) <= 0)
+        break
+      next = prev
+    }
+    if (item.nextElementSibling !== next) {
+      if (branch.container.moveBefore)
+        branch.container.moveBefore(item, next)
+      else branch.container.insertBefore(item, next)
+    }
+  }
+
+  fileTitle(row, entry) {
+    const svelte = entry.renderer === 'svelte'
+    row.title = `${entry.path} · ${svelte ? 'Svelte' : 'Markdown'} · ${entry.private ? '私密' : '公开'}${svelte ? ' · 请在网页编辑器中打开' : ''}`
+    row.setAttribute('aria-label', row.title)
   }
 
   row(parent, entry, load) {
     const directory = entry.kind === 'directory'
     const item = parent.createDiv({ cls: directory ? 'tree-item nav-folder' : 'tree-item nav-file' })
-    if (directory) {
-      const firstFile = parent.querySelector(':scope > .nav-file')
-      if (firstFile)
-        parent.insertBefore(item, firstFile)
-    }
     const row = item.createDiv({
       cls: directory ? 'tree-item-self nav-folder-title is-clickable mod-collapsible' : 'tree-item-self nav-file-title tappable is-clickable',
       attr: {
@@ -177,14 +298,10 @@ class FileTree extends ItemView {
     else {
       row.dataset.id = String(entry.id)
       row.toggleClass('is-active', entry.id === this.activeFile)
-      const type = entry.renderer === 'svelte' ? 'Svelte' : 'Markdown'
-      row.title = `${entry.path} · ${type} · ${entry.private ? '私密' : '公开'}`
-      row.setAttribute('aria-label', row.title)
+      this.fileTitle(row, entry)
       if (entry.renderer === 'svelte') {
         row.removeClass('is-clickable', 'tappable')
         row.setAttribute('aria-disabled', 'true')
-        row.title += ' · 请在网页编辑器中打开'
-        row.setAttribute('aria-label', row.title)
         setIcon(row.createDiv({ cls: 'tree-item-icon' }), 'braces')
       }
       else {
@@ -193,7 +310,7 @@ class FileTree extends ItemView {
     }
     const title = row.createDiv({ cls: directory ? 'tree-item-inner nav-folder-title-content' : 'tree-item-inner nav-file-title-content', text: nameOf(entry.path) })
     if (row.hasAttribute('aria-disabled'))
-      return
+      return item
     row.onfocus = () => {
       const old = this.list.querySelector('[role=treeitem][tabindex="0"]')
       if (old && old !== row)
@@ -207,7 +324,7 @@ class FileTree extends ItemView {
       const group = item.createDiv({ cls: 'tree-item-children nav-folder-children', attr: { role: 'group' } })
       group.hidden = true
       row.setAttribute('aria-expanded', 'false')
-      let loaded = false
+      const branch = this.branch(entry.path, group, icon)
       toggle = () => {
         group.hidden = !group.hidden
         row.setAttribute('aria-expanded', String(!group.hidden))
@@ -217,11 +334,13 @@ class FileTree extends ItemView {
         }
         else {
           this.expanded.add(entry.path)
-          if (!loaded) {
-            loaded = true
-            void this.page(group, entry.path, load, '', icon)
-          }
+          if (!branch.pages && !branch.reading)
+            void this.read(branch)
         }
+      }
+      branch.expand = () => {
+        if (group.hidden)
+          toggle()
       }
       this.dropOn(row, entry.path)
       if (this.expanded.has(entry.path))
@@ -230,7 +349,7 @@ class FileTree extends ItemView {
     else {
       row.draggable = true
       row.ondragstart = (event) => {
-        this.dragged = { siteId, entry, load }
+        this.dragged = { siteId, entry: { ...entry }, load }
         event.dataTransfer.setData(DROP_TYPE, String(entry.id))
         event.dataTransfer.effectAllowed = 'move'
       }
@@ -258,7 +377,7 @@ class FileTree extends ItemView {
             .setTitle(name)
             .setIcon(icon)
             .onClick(() => {
-              if (load === this.loadId)
+              if (load === this.loadId && this.list.contains(row))
                 fn()
             }),
         )
@@ -276,6 +395,7 @@ class FileTree extends ItemView {
       }
       menu.showAtMouseEvent(event)
     }
+    return item
   }
 
   confirmTrash(siteId, entry) {
@@ -298,14 +418,92 @@ class FileTree extends ItemView {
     cancel.focus()
   }
 
-  updateRevision(file) {
-    const row = this.list?.querySelector(`[data-id="${file.id}"]`)
-    const entry = this.files.get(row)
-    if (entry?.path === file.path)
-      entry.revision = Math.max(entry.revision, file.revision)
+  parentBranch(path) {
+    let branch = this.branches.get('/')
+    for (const part of directoryOf(path).split('/').filter(Boolean)) {
+      const prefix = `${branch.prefix}${part}/`
+      ++branch.version
+      if (!branch.items.has(prefix)) {
+        this.put(branch, { kind: 'directory', path: prefix })
+        this.footer(branch)
+      }
+      branch = this.branches.get(prefix)
+      if (this.expanded.has(prefix))
+        branch.expand()
+    }
+    return branch
   }
 
-  renameInTree(row, entry) {
+  async prune(prefix) {
+    while (prefix !== '/') {
+      const branch = this.branches.get(prefix)
+      const parent = this.branches.get(directoryOf(prefix.slice(0, -1)))
+      if (branch) {
+        if (branch.items.size)
+          return
+        if (!branch.pages || branch.cursor || branch.reading) {
+          // A collapsed or partially loaded folder may still contain remote files.
+          await this.read(branch)
+          if (this.branches.get(prefix) !== branch || !branch.pages || branch.cursor || branch.items.size || branch.error)
+            return
+        }
+        this.remove(parent, prefix)
+        ++parent.version
+        this.footer(parent)
+      }
+      prefix = directoryOf(prefix.slice(0, -1))
+    }
+  }
+
+  async changeFile(before, after) {
+    const oldParent = before && this.branches.get(directoryOf(before.path))
+    const old = oldParent?.items.get(before.path)
+    if (old && old.entry.id === before.id && old.entry.revision > (after?.revision ?? before.revision))
+      return
+    if (before && before.path === after?.path) {
+      if (oldParent) {
+        ++oldParent.version
+        if (old?.entry.id === before.id)
+          this.put(oldParent, this.metadata(after))
+      }
+      return
+    }
+    const newParent = after && this.parentBranch(after.path)
+    if (oldParent) {
+      ++oldParent.version
+      if (old?.entry.id === before.id) {
+        if (newParent && old.entry.renderer === after.renderer && !newParent.items.has(after.path)) {
+          oldParent.items.delete(before.path)
+          Object.assign(old.entry, this.metadata(after))
+          const row = old.item.firstElementChild
+          row.dataset.path = after.path
+          row.querySelector('.nav-file-title-content').setText(nameOf(after.path))
+          this.fileTitle(row, old.entry)
+          newParent.items.set(after.path, old)
+          this.position(newParent, old.item, after.path)
+        }
+        else {
+          this.remove(oldParent, before.path)
+        }
+      }
+      this.footer(oldParent)
+    }
+    if (newParent) {
+      ++newParent.version
+      this.put(newParent, this.metadata(after))
+      this.footer(newParent)
+    }
+    if (before && oldParent !== newParent)
+      await this.prune(directoryOf(before.path))
+    this.ensureTabStop()
+  }
+
+  metadata({ id, path, renderer, private: isPrivate, revision }) {
+    return { kind: 'file', id, path, renderer, private: isPrivate, revision }
+  }
+
+  renameInTree(row, file) {
+    const entry = { ...file }
     const siteId = this.siteId
     const load = this.loadId
     const title = row.querySelector('.nav-file-title-content')

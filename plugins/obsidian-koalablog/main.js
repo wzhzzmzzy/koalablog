@@ -205,15 +205,11 @@ module.exports = class Koalablog extends Plugin {
     return Promise.all(this.app.workspace.getLeavesOfType(TREE).map(leaf => leaf.view.refresh?.()))
   }
 
-  async updateTreeFile(siteId, before, after) {
-    for (const leaf of this.app.workspace.getLeavesOfType(TREE)) {
-      const tree = leaf.view
-      if (tree.siteId !== siteId)
-        continue
-      if (before.path !== after.path)
-        await tree.refresh()
-      else tree.updateRevision(after)
-    }
+  updateTreeFile(siteId, before, after) {
+    const previous = before && { ...before }
+    return Promise.all(this.app.workspace.getLeavesOfType(TREE)
+      .filter(leaf => leaf.view.siteId === siteId)
+      .map(leaf => leaf.view.changeFile(previous, after)))
   }
 
   findNote(key) {
@@ -255,10 +251,10 @@ module.exports = class Koalablog extends Plugin {
     if (state === 'sending')
       throw new Error('同一路径正在提交。')
     if (state) {
-      const { status } = await this.requestFor(siteId, `${route}?${new URLSearchParams({ path: state.path })}`)
+      const { status, data } = await this.requestFor(siteId, `${route}?${new URLSearchParams({ path: state.path })}`)
       if (status === 200) {
         this.creates.delete(key)
-        await this.refreshTree()
+        await this.updateTreeFile(siteId, null, data.file)
         throw new Error('原路径已有文章。请从目录打开核对。')
       }
       if (status === 404) {
@@ -276,7 +272,7 @@ module.exports = class Koalablog extends Plugin {
       })
       if (status === 201 && data?.file?.id) {
         this.creates.delete(key)
-        await this.refreshTree()
+        await this.updateTreeFile(siteId, null, data.file)
         return this.openFile(siteId, data.file.id)
       }
       if (status >= 500 || [408, 429].includes(status) || status === 201) {
@@ -307,8 +303,9 @@ module.exports = class Koalablog extends Plugin {
     const draft = this.drafts.get(key)
     if (draft) {
       if (draft.file.revision !== entry.revision) {
-        await this.refreshTree()
-        throw new Error('文件已更新，请核对路径后重试。')
+        if (draft.file.revision > entry.revision)
+          await this.updateTreeFile(siteId, entry, draft.file)
+        throw new Error('目录和编辑稿的版本不同，请先对照远端。')
       }
       const view = draft.views.values().next().value
       if (view) {
@@ -318,7 +315,7 @@ module.exports = class Koalablog extends Plugin {
       }
       if (!(await draft.save((route, options) => this.requestFor(siteId, route, options), path)))
         throw new Error('路径未提交，请核对当前编辑状态。')
-      await this.refreshTree()
+      await this.updateTreeFile(siteId, entry, draft.file)
       return
     }
     const { status, data } = await this.requestFor(siteId, `/api/sync/files/${entry.id}`, {
@@ -334,13 +331,15 @@ module.exports = class Koalablog extends Plugin {
           view.update()
         }
       }
-      await this.refreshTree()
+      await this.updateTreeFile(siteId, entry, data.file)
       return
     }
     if (status === 409 && data?.error === 'source_conflict') {
-      await this.refreshTree()
+      await this.updateTreeFile(siteId, entry, data.file)
       throw new Error('文件已更新，请核对路径后重试。')
     }
+    if (status === 404)
+      await this.updateTreeFile(siteId, entry, null)
     if (status === 409 && data?.error === 'path_conflict')
       throw new Error('目标路径已占用。')
     throw responseError(status)
@@ -361,10 +360,15 @@ module.exports = class Koalablog extends Plugin {
         method: 'DELETE',
         json: { baseRevision: entry.revision },
       })
-      if (status === 409 && data?.error === 'source_conflict')
+      if (status === 409 && data?.error === 'source_conflict') {
+        await this.updateTreeFile(siteId, entry, data.file)
         throw new Error('文件已有更新，请核对后重新删除。')
+      }
+      if (status === 404)
+        await this.updateTreeFile(siteId, entry, null)
       if (status !== 200 || data?.file?.id !== entry.id)
         throw responseError(status)
+      await this.updateTreeFile(siteId, entry, null)
       const current = this.drafts.get(key)
       capturePendingEdit(current)
       if (current?.dirty) {
@@ -382,7 +386,6 @@ module.exports = class Koalablog extends Plugin {
     }
     finally {
       this.deleting.delete(key)
-      await this.refreshTree()
     }
   }
 

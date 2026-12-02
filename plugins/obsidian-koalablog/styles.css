@@ -8,7 +8,28 @@
 .koala-tree .nav-files-container { min-height: 0; }
 .koala-tree .nav-action-button { box-shadow: none; background: transparent; }
 .koala-tree .nav-folder-children[hidden] { display: none; }
-.koala-tree .koala-tree-progress { text-align: center; color: var(--text-muted); }
+.koala-tree .koala-tree-progress {
+  position: relative;
+  flex: 0 0 2px;
+  overflow: hidden;
+  background: var(--background-modifier-border);
+}
+.koala-tree .koala-tree-progress[hidden] { display: block; visibility: hidden; }
+.koala-tree .koala-tree-progress::after {
+  content: "";
+  display: block;
+  width: 35%;
+  height: 100%;
+  background: var(--interactive-accent);
+  animation: koala-tree-refresh 1.2s ease-in-out infinite;
+}
+@keyframes koala-tree-refresh {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(290%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .koala-tree .koala-tree-progress::after { animation: none; width: 100%; }
+}
 .koala-loading .svg-icon { animation: koala-spin 0.9s linear infinite; }
 @keyframes koala-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .koala-loading .svg-icon { animation: none; } }
