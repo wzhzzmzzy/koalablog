@@ -56,3 +56,4 @@
 .koala-live-block > :first-child { margin-top: 0; }
 .koala-live-block > :last-child { margin-bottom: 0; }
 .koala-image img { max-width: 100%; height: auto; vertical-align: middle; }
+.koala-tree .koala-drop-target { outline: 1px solid var(--interactive-accent); outline-offset: -1px; }

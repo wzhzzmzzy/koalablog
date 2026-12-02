@@ -28,7 +28,7 @@ md.inline.ruler.before('link', 'koala-wiki', (state, silent) => {
   state.pos += match[0].length
   return true
 })
-md.renderer.rules.koala_link = (tokens, i) => `${md.renderer.rules.link_open(tokens, i)}${escape(tokens[i].content)}</a>`
+md.renderer.rules.koala_link = (tokens, i) => `<a class="internal-link" href="#" data-koala-wiki data-koala-link="${escape(tokens[i].attrGet('href'))}">${escape(tokens[i].content)}</a>`
 
 function installPreview(view) {
   const win = view.contentEl.ownerDocument.defaultView
