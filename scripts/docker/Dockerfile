@@ -9,7 +9,8 @@ WORKDIR /app
 # Stage 2: Dependencies installation
 FROM base AS dependencies
 # Copy package files
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY plugins/obsidian-koalablog/package.json ./plugins/obsidian-koalablog/package.json
 COPY .npmrc ./
 
 # Install all dependencies (including dev dependencies for build)

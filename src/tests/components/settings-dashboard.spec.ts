@@ -2,6 +2,7 @@ import svelteRenderer from '@astrojs/svelte/server.js'
 import { experimental_AstroContainer as AstroContainer } from 'astro/container'
 import { describe, expect, it, vi } from 'vitest'
 import Settings from '@/pages/dashboard/settings.astro'
+import manifest from '../../../plugins/obsidian-koalablog/manifest.json'
 
 vi.mock('@/db/user', () => ({ listApiTokens: async () => [], listUsersWithFileStats: async () => [] }))
 vi.mock('@/db/ossAccess', () => ({ readToday: async () => null }))
@@ -23,6 +24,8 @@ describe('settings server rendering', () => {
     const html = await response.text()
     expect(response.status).toBe(200)
     expect(html).toContain('Update password')
+    expect(html).toContain(`download="koalablog-obsidian-${manifest.version}.zip"`)
+    expect(html).toContain('Download plugin ZIP')
     expect(html).toContain('name="rssEnable" checked')
     expect(html.match(/client="only"/g)).toHaveLength(5)
     expect(render).toHaveBeenCalledTimes(1)

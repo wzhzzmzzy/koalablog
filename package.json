@@ -40,7 +40,7 @@
     "docker:build": "docker build -f scripts/docker/Dockerfile -t koalablog:latest .",
     "docker:build:dev": "docker build -f scripts/docker/Dockerfile.dev -t koalablog:dev .",
     "docker:run": "docker run -p 4321:4321 --name koalablog-container -d koalablog:latest",
-    "docker:run:dev": "docker run -p 4321:4321 -v $(pwd):/app -v /app/node_modules --name koalablog-dev-container -d koalablog:dev",
+    "docker:run:dev": "docker run -p 4321:4321 -v $(pwd):/app -v /app/node_modules -v /app/plugins/obsidian-koalablog/node_modules --name koalablog-dev-container -d koalablog:dev",
     "docker:stop": "docker stop koalablog-container || docker stop koalablog-dev-container",
     "docker:clean": "docker rm koalablog-container || docker rm koalablog-dev-container",
     "docker:logs": "docker logs -f koalablog-container",

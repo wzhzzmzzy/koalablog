@@ -64,11 +64,17 @@ export async function readEditorPrefix(env: Env, input: string, userId: number):
 }
 
 /** Read metadata for one page without loading article bodies or template directories. */
-export async function readFileDirectoryPage(env: Env, userId: number, input: string, cursor: string, limit: number) {
+export async function readFileDirectoryPage(env: Env, userId: number, input: string, cursor: string, limit: number, foldersFirst = false) {
   const { prefix, relativePath, separator, withinPrefix } = ownedDirectory(input, userId)
   if (cursor && !cursor.startsWith(prefix))
     throw new FileInputError('invalid_path', 'Cursor outside directory')
   type Entry = Pick<FileRecord, 'id' | 'path' | 'renderer' | 'private' | 'revision' | 'sourceHash'>
+  // Directory paths end in "/". Keep the path cursor valid across the group boundary.
+  const group = sql`substr(child, -1) != '/'`
+  const afterCursor = foldersFirst && cursor
+    ? sql`(${group}, child) > (${cursor.endsWith('/') ? 0 : 1}, ${cursor})`
+    : sql`child > ${cursor}`
+  const order = foldersFirst ? sql`${group}, child` : sql`child`
   const rows = await connectDB(env).all<Entry & { child: string }>(sql`
     WITH children AS (
       SELECT DISTINCT CASE WHEN ${separator} = 0 THEN ${markdown.path}
@@ -77,7 +83,7 @@ export async function readFileDirectoryPage(env: Env, userId: number, input: str
     )
     SELECT child, m.id, m.path, m.private, m.renderer, m.revision, m.sourceHash FROM children
     LEFT JOIN markdown m ON m.path = child AND m.deletedAt IS NULL AND m.userId = ${userId}
-    WHERE child > ${cursor} ORDER BY child LIMIT ${limit + 1}
+    WHERE ${afterCursor} ORDER BY ${order} LIMIT ${limit + 1}
   `)
   const entries = rows.slice(0, limit).map(({ child, ...file }) => file.id == null
     ? { kind: 'directory' as const, path: child }

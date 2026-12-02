@@ -8,6 +8,6 @@ export const GET: APIRoute = async (ctx) => {
   return syncJson({
     siteId: authorization.siteId,
     protocolVersion: 1,
-    capabilities: ['files', 'site-bound-writes'],
+    capabilities: ['files', 'site-bound-writes', 'move-directory'],
   })
 }

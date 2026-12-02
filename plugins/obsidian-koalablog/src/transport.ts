@@ -1,13 +1,15 @@
-const { Buffer } = require('node:buffer')
-const { ProxyAgent } = require('undici')
+import type { Request } from './protocol'
+import { Buffer } from 'node:buffer'
+import { ProxyAgent } from 'undici'
+import { code, message, record } from './protocol'
 
 const DEFAULT_PROXY_URL = 'http://127.0.0.1:17890'
 
-function failure(code, message) {
+function failure(code: string, message: string) {
   return Object.assign(new Error(message), { code })
 }
 
-function endpoint(value, protocols, label) {
+function endpoint(value: string, protocols: string[], label: string) {
   let url
   try {
     url = new URL(value)
@@ -28,11 +30,11 @@ function endpoint(value, protocols, label) {
   return url
 }
 
-function connectionError(error) {
-  const cause = error.cause || error
-  if (error.code?.startsWith('UND_ERR_SOCKS5_AUTH') || error.message?.includes('Proxy response (407)'))
+function connectionError(error: unknown) {
+  const cause = record(error).cause || error
+  if (code(error).startsWith('UND_ERR_SOCKS5_AUTH') || message(error).includes('Proxy response (407)'))
     return failure('PROXY_AUTH', '代理拒绝凭据，请检查代理用户名和密码。')
-  if (/CERT|ISSUER|SELF_SIGNED|TLS_ALTNAME/.test(cause.code || ''))
+  if (/CERT|ISSUER|SELF_SIGNED|TLS_ALTNAME/.test(code(cause)))
     return failure('TLS_CERTIFICATE', '无法验证站点或代理的 TLS 证书。')
   return failure('CONNECTION_FAILED', '无法通过指定代理连接站点。')
 }
@@ -43,7 +45,7 @@ function createTransport({
   token,
   proxyUsername = '',
   proxyPassword = '',
-}) {
+}: { siteUrl: string, proxyUrl?: string, token: string, proxyUsername?: string, proxyPassword?: string }) {
   const site = endpoint(siteUrl, ['https:'], '站点')
   const proxy = endpoint(proxyUrl, ['http:', 'https:', 'socks5:', 'socks5h:'], '代理')
   if (!token || /[\r\n]/.test(token))
@@ -53,7 +55,7 @@ function createTransport({
   // Undici sends the destination hostname in the SOCKS5 CONNECT handshake.
   if (proxy.protocol === 'socks5h:')
     proxy.protocol = 'socks5:'
-  const options = { uri: proxy.href }
+  const options: ProxyAgent.Options & { username?: string, password?: string } = { uri: proxy.href }
   if (proxyUsername) {
     if (proxy.protocol === 'socks5:') {
       options.username = proxyUsername
@@ -66,14 +68,14 @@ function createTransport({
   const agent = new ProxyAgent(options)
   const lifetime = new AbortController()
 
-  async function request(
+  const request: Request = async (
     path,
     { method = 'GET', json, body, contentType, responseType = 'json', siteId, signal } = {},
-  ) {
+  ) => {
     if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\'))
       throw failure('INVALID_PATH', '请求路径必须位于已绑定站点。')
     let target = new URL(path, site)
-    const headers = { authorization: `Bearer ${token}` }
+    const headers: Record<string, string> = { authorization: `Bearer ${token}` }
     if (siteId)
       headers['x-koala-site-id'] = siteId
     if (json !== undefined) {
@@ -103,7 +105,7 @@ function createTransport({
         if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
           response.body.on('error', () => {})
           response.body.destroy()
-          if (!['GET', 'HEAD'].includes(method) || !response.headers.location || redirects >= 3)
+          if (!['GET', 'HEAD'].includes(method) || typeof response.headers.location !== 'string' || redirects >= 3)
             throw failure('UNSAFE_REDIRECT', '站点请求被重定向，未重新提交。')
           target = new URL(response.headers.location, target)
           continue
@@ -111,8 +113,8 @@ function createTransport({
         const status = response.statusCode
         const bytes = Buffer.from(await response.body.arrayBuffer())
         if (responseType === 'bytes' && status < 400)
-          return { status, data: bytes, contentType: response.headers['content-type'] }
-        let data = null
+          return { status, data: bytes, contentType: String(response.headers['content-type'] ?? '') }
+        let data: unknown = null
         if (bytes.length) {
           try {
             data = JSON.parse(bytes.toString('utf8'))
@@ -131,7 +133,7 @@ function createTransport({
           ? failure('TIMEOUT', '请求超时，写入结果待确认。')
           : failure('ABORTED', '请求已取消。')
       }
-      if (['UNSAFE_REDIRECT', 'INVALID_RESPONSE'].includes(error.code))
+      if (['UNSAFE_REDIRECT', 'INVALID_RESPONSE'].includes(code(error)))
         throw error
       throw connectionError(error)
     }
@@ -146,4 +148,4 @@ function createTransport({
   }
 }
 
-module.exports = { createTransport, DEFAULT_PROXY_URL }
+export { createTransport, DEFAULT_PROXY_URL }
