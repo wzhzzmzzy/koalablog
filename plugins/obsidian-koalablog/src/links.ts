@@ -1,26 +1,10 @@
-function articleUrl(base, file, editor) {
-  const url = new URL('/', base)
-  if (editor) {
-    url.pathname = '/dashboard/edit'
-    url.searchParams.set('id', String(file.id))
-  }
-  else {
-    url.pathname = file.path.split('/').map(encodeURIComponent).join('/')
-  }
-  return url.href
-}
+import type { PaneType } from 'obsidian'
+import type { RemoteNote } from './note'
+import { Notice, parseLinktext } from 'obsidian'
+import { message } from './protocol'
+import { articleUrl, decoded } from './urls'
 
-function decoded(value) {
-  try {
-    return decodeURIComponent(value)
-  }
-  catch {
-    return value
-  }
-}
-
-async function followLink(view, raw, destination, wiki = false) {
-  const { Notice, parseLinktext } = require('obsidian')
+async function followLink(view: RemoteNote, raw: string | null | undefined, destination?: PaneType | false, wiki = false) {
   if (!view.draft || !raw)
     return
   try {
@@ -30,17 +14,11 @@ async function followLink(view, raw, destination, wiki = false) {
         await view.plugin.openExternal(url.href)
       return
     }
-    const lookup = async (path) => {
-      const { status, data } = await view.request(`/api/sync/files?${new URLSearchParams({ path })}`)
-      if (status === 200)
-        return data.file
-      if (status !== 404 && !(status === 400 && data?.error === 'invalid_path'))
-        throw new Error(`读取链接目标失败（HTTP ${status}）。`)
-    }
+    const lookup = (path: string) => view.plugin.site.lookup(view.siteId, path)
     // A suggested absolute wiki path identifies a blog file even if the Vault has its namesake.
     const blogPath = wiki && raw.startsWith('/')
     const text = blogPath ? raw : decoded(raw)
-    let file = blogPath && await lookup(text)
+    let file = blogPath ? await lookup(text) : undefined
     const { path, subpath } = file ? { path: text, subpath: '' } : parseLinktext(text)
     if (!file && blogPath && subpath && path)
       file = await lookup(path)
@@ -60,12 +38,15 @@ async function followLink(view, raw, destination, wiki = false) {
         file = await lookup(candidate)
       }
       if (file?.renderer === 'svelte' && blogPath) {
-        await view.plugin.openExternal(articleUrl(view.plugin.config.siteUrl, file, false))
+        await view.plugin.openExternal(articleUrl(view.plugin.config.siteUrl, file, true))
         return
       }
       if (!file || file.renderer !== 'markdown')
         throw new Error(`找不到可打开的文档 · ${path}`)
-      target = (await view.plugin.openFile(view.siteId, file.id, destination)).view
+      const leaf = await view.plugin.openFile(view.siteId, file.id, destination)
+      if (leaf.view.getViewType() !== view.getViewType())
+        return
+      target = leaf.view as RemoteNote
     }
     if (subpath) {
       const heading = subpath.slice(1).trim()
@@ -75,15 +56,15 @@ async function followLink(view, raw, destination, wiki = false) {
         node?.scrollIntoView({ block: 'start' })
       }
       else {
-        const line = target.draft.text.split('\n').findIndex(s => /^#{1,6}\s/.test(s) && s.replace(/^#{1,6}\s+/, '').trim() === heading)
-        if (line >= 0)
+        const line = target.draft?.text.split('\n').findIndex(s => /^#{1,6}\s/.test(s) && s.replace(/^#{1,6}\s+/, '').trim() === heading)
+        if (line !== undefined && line >= 0)
           target.editor.setCursor({ line, ch: 0 })
       }
     }
   }
   catch (error) {
-    void new Notice(error.message)
+    void new Notice(message(error))
   }
 }
 
-module.exports = { articleUrl, decoded, followLink }
+export { followLink }

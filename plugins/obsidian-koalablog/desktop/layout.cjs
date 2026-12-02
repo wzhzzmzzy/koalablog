@@ -187,7 +187,8 @@ async function main() {
       // Stub only the network boundary. Both editors open through their usual entry points.
       p.connection = async () => ({ siteId: 'layout-test' })
       p.config.siteUrl = 'https://koalablog.invalid'
-      p.readFile = async () => window.article
+      const network = p.site ?? p // Accept the 0.1.10 baseline through KOALA_PLUGIN_DIST.
+      network.readFile = async () => window.article
     })
     const failures = []
     let id = 0

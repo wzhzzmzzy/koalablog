@@ -1,81 +1,14 @@
-const { Buffer } = require('node:buffer')
-const { randomUUID } = require('node:crypto')
+import type { RemoteNote } from './note'
+import { Modal } from 'obsidian'
+import { listAttachments, readImage, uploadAttachment } from './attachment-data'
+import { message } from './protocol'
 
-const privatePrefix = '/api/sync/attachments/'
-const imageExtensions = new Map([
-  ['image/png', '.png'],
-  ['image/jpeg', '.jpg'],
-  ['image/gif', '.gif'],
-  ['image/webp', '.webp'],
-  ['image/avif', '.avif'],
-  ['image/bmp', '.bmp'],
-])
-
-async function uploadAttachment(request, file) {
-  const imageExtension = imageExtensions.get(file.type)
-  const extension = imageExtension || file.name.match(/\.[a-z0-9]{1,12}$/i)?.[0] || ''
-  const key = `obsidian/${randomUUID()}${extension}`
-  const route = privatePrefix + key
-  const { status, data } = await request(route, {
-    method: 'PUT',
-    contentType: file.type || 'application/octet-stream',
-    body: Buffer.from(await file.arrayBuffer()),
-  })
-  if (status !== 201 || data?.path !== key || data.size !== file.size)
-    throw new Error('未取得附件上传回执，未插入链接。')
-  const label = (file.name || '附件').replace(/[\r\n]+/g, ' ').replace(/[\\[\]]/g, '\\$&')
-  return `${imageExtension ? '!' : ''}[${label}](${route})`
-}
-
-function attachmentRoute(value, siteUrl) {
-  try {
-    const url = new URL(value, siteUrl)
-    if (url.origin !== new URL(siteUrl).origin || url.username || url.password)
-      return null
-    if (
-      ![privatePrefix, '/attachments/', '/api/oss/attachments_'].some(
-        prefix => url.pathname.startsWith(prefix) && url.pathname.length > prefix.length,
-      )
-    ) {
-      return null
-    }
-    return url.pathname + url.search
-  }
-  catch {
-    return null
-  }
-}
-
-function listAttachments(text, siteUrl) {
-  const paths = new Map()
-  // Recognize standard Markdown attachment links. Unresolved embeds stay as source text.
-  for (const match of text.matchAll(
-    /!?\[((?:\\.|[^\]\\\n])*)\]\((?:<([^>\n]+)>|([^\s)]+))(?:\s+["'][^\n]*?["'])?\)/g,
-  )) {
-    const route = attachmentRoute(match[2] || match[3], siteUrl)
-    if (route && !paths.has(route))
-      paths.set(route, match[1].replace(/\\([\\[\]])/g, '$1') || route)
-  }
-  return paths
-}
-
-async function readImage(request, route, signal) {
-  const { status, data, contentType } = await request(route, { responseType: 'bytes', signal })
-  if (status !== 200)
-    throw new Error(`无法读取附件，站点返回 HTTP ${status}`)
-  const type = (contentType || '').split(';')[0].trim().toLowerCase()
-  if (!imageExtensions.has(type))
-    throw new Error('此格式暂不支持图片预览。')
-  return { data, type }
-}
-
-function installAttachments(view, notify) {
-  const { Modal } = require('obsidian')
-  let openModal
+function installAttachments(view: RemoteNote, notify: (text: string) => void) {
+  let openModal: import('obsidian').Modal | null = null
   const fileInput = view.containerEl.createEl('input', { type: 'file' })
   fileInput.hidden = true
   fileInput.multiple = true
-  async function upload(files) {
+  async function upload(files: File[]) {
     const draft = view.draft
     const request = view.request
     if (!draft || !request)
@@ -99,7 +32,7 @@ function installAttachments(view, notify) {
         else view.editor.replaceRange(markdown, view.editor.getCursor('to'))
       }
       catch (error) {
-        notify(error.message)
+        notify(message(error))
         return
       }
     }
@@ -107,17 +40,17 @@ function installAttachments(view, notify) {
   }
 
   fileInput.onchange = () => {
-    const files = Array.from(fileInput.files)
+    const files = Array.from(fileInput.files ?? [])
     fileInput.value = ''
     if (files.length)
       void upload(files)
   }
-  for (const name of ['paste', 'dragover', 'drop']) {
+  for (const name of ['paste', 'dragover', 'drop'] as const) {
     view.registerDomEvent(
       view.contentEl,
       name,
       (event) => {
-        const transfer = event.clipboardData || event.dataTransfer
+        const transfer = 'clipboardData' in event ? event.clipboardData : event.dataTransfer
         if (!transfer || (name === 'paste' && !Array.from(transfer.types).includes('Files')))
           return
         event.preventDefault()
@@ -141,9 +74,9 @@ function installAttachments(view, notify) {
     const paths = listAttachments(view.getViewData(), view.plugin.config.siteUrl)
     const modal = new Modal(view.app)
     openModal = modal
-    const win = view.contentEl.ownerDocument.defaultView
-    let pending
-    let objectUrl
+    const win = view.contentEl.win as Window & typeof globalThis
+    let pending: AbortController | null = null
+    let objectUrl: string | null = null
     function clearPreview() {
       pending?.abort()
       pending = null
@@ -181,7 +114,7 @@ function installAttachments(view, notify) {
         }
         catch (error) {
           if (!controller.signal.aborted)
-            preview.setText(error.message)
+            preview.setText(message(error))
         }
       }
     }
@@ -197,4 +130,4 @@ function installAttachments(view, notify) {
   return { insert: () => fileInput.click(), show, close: () => openModal?.close() }
 }
 
-module.exports = { installAttachments, uploadAttachment, listAttachments, attachmentRoute, readImage }
+export { installAttachments }
