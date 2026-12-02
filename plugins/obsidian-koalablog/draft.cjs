@@ -1,5 +1,6 @@
 class RemoteDraft {
   constructor(file) {
+    this.views = new Set()
     this.file = file
     this.text = file.content
     this.pending = null

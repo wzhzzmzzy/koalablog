@@ -10,6 +10,29 @@ function button(parent, text, action) {
   return element
 }
 
+function syncViews(draft, { content = false, title = false } = {}) {
+  for (const view of draft.views) {
+    if (content && view.getViewData() !== draft.text)
+      view.setViewData(draft.text, false)
+    if (title)
+      view.refreshTitle()
+    view.update()
+  }
+}
+
+// editor-change can arrive after a click or a server acknowledgement.
+function capturePendingEdit(draft, previousText = draft?.text) {
+  if (!draft)
+    return
+  for (const view of draft.views) {
+    const text = view.getViewData()
+    if (text !== previousText && text !== draft.text) {
+      view.capture()
+      break
+    }
+  }
+}
+
 class RemoteNote extends MarkdownView {
   constructor(leaf, plugin) {
     super(leaf)
@@ -96,6 +119,7 @@ class RemoteNote extends MarkdownView {
       return
     this.attachments?.close()
     this.closeComparison()
+    this.draft?.views.delete(this)
     this.siteId = siteId
     this.remoteId = id
     this.key = `${siteId}/${id}`
@@ -118,6 +142,7 @@ class RemoteNote extends MarkdownView {
         draft = this.plugin.drafts.get(this.key) || new RemoteDraft(file)
         this.plugin.drafts.set(this.key, draft)
       }
+      draft.views.add(this)
       this.draft = draft
       this.message = ''
       this.setViewData(draft.text, true)
@@ -149,9 +174,17 @@ class RemoteNote extends MarkdownView {
   }
 
   capture() {
-    if (this.draft && this.editor)
-      this.draft.text = this.getViewData()
-    this.update()
+    const draft = this.draft
+    if (!draft || !this.editor)
+      return
+    const text = this.getViewData()
+    if (draft.text !== text) {
+      draft.text = text
+      syncViews(draft, { content: true })
+    }
+    else {
+      this.update()
+    }
   }
 
   update() {
@@ -184,11 +217,10 @@ class RemoteNote extends MarkdownView {
     if (newPath === undefined && this.pathCommit && !(await this.pathCommit))
       return false
     const d = this.draft
-    if (!d || d.busy)
+    if (!d || d.busy || this.plugin.deleting.has(this.key))
       return false
     this.capture()
     this.message = ''
-    const key = this.key
     const siteId = this.siteId
     const before = d.file
     const sent = d.text
@@ -196,17 +228,10 @@ class RemoteNote extends MarkdownView {
       if (d.conflict)
         throw new Error('请先对照远端版本。')
       const result = d.save(this.request, newPath)
-      this.update()
+      syncViews(d)
       const submitted = await result
-      const live = this.plugin.findNote(key)?.view
-      if (live?.draft === d) {
-        const text = live.getViewData()
-        if (text === sent && text !== d.text)
-          live.setViewData(d.text, false)
-        else d.text = text
-        if (before.path !== d.file.path)
-          live.refreshTitle()
-      }
+      capturePendingEdit(d, sent)
+      syncViews(d, { content: true, title: before.path !== d.file.path })
       if (submitted) {
         if (newPath !== undefined)
           void new Notice(`路径已保存 · ${d.file.path}`)
@@ -222,12 +247,12 @@ class RemoteNote extends MarkdownView {
     catch (e) {
       this.message = e.message
       void new Notice(e.message)
-      if (d.conflict && this.plugin.findNote(key)?.view === this)
+      if (d.conflict && d.views.has(this))
         void this.compare()
       return false
     }
     finally {
-      this.plugin.findNote(key)?.view.update()
+      syncViews(d)
     }
   }
 
@@ -373,13 +398,10 @@ class RemoteNote extends MarkdownView {
         d.file = remote
         d.pending = null
         d.conflict = false
-        if (!keep) {
+        if (!keep)
           d.text = remote.content
-          this.setViewData(d.text, true)
-        }
         leaf.detach()
-        this.refreshTitle()
-        this.update()
+        syncViews(d, { content: true, title: true })
       }
       button(detail, '保留编辑稿，以所见版本为基准', () => resolve(true))
       button(detail, '采用所见远端版本', () => resolve(false))
@@ -396,9 +418,10 @@ class RemoteNote extends MarkdownView {
     this.closeComparison()
     this.capture()
     const d = this.draft
+    d?.views.delete(this)
     this.draft = null
     await super.onClose()
-    if (!d)
+    if (!d || d.views.size || this.plugin.drafts.get(this.key) !== d)
       return
     if (!d.dirty && !d.pending && !d.conflict && !d.busy) {
       this.plugin.drafts.delete(this.key)
@@ -422,7 +445,7 @@ class RemoteNote extends MarkdownView {
     }
     if (!d.busy) {
       button(modal.contentEl, '放弃编辑稿', () => {
-        if (this.plugin.drafts.get(this.key) === d)
+        if (!d.views.size && this.plugin.drafts.get(this.key) === d)
           this.plugin.drafts.delete(this.key)
         modal.close()
       })
@@ -451,4 +474,4 @@ class ComparisonView extends ItemView {
     this.note = null
   }
 }
-module.exports = { NOTE, COMPARE, ComparisonView, RemoteNote }
+module.exports = { capturePendingEdit, NOTE, COMPARE, ComparisonView, RemoteNote }
