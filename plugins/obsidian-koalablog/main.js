@@ -190,6 +190,17 @@ module.exports = class Koalablog extends Plugin {
     return data.file
   }
 
+  openExternal(url) {
+    return require('electron').shell.openExternal(url)
+  }
+
+  markUnsaved(siteId, id, unsaved) {
+    for (const leaf of this.app.workspace.getLeavesOfType(TREE)) {
+      if (leaf.view.siteId === siteId)
+        leaf.view.markUnsaved(id, unsaved)
+    }
+  }
+
   async showTree() {
     let leaf = this.app.workspace.getLeavesOfType(TREE)[0]
     if (!leaf) {
@@ -228,7 +239,8 @@ module.exports = class Koalablog extends Plugin {
         await leaf.setViewState({ type: NOTE, active: true, state: { siteId, remoteId: id } })
       await workspace.revealLeaf(leaf)
       workspace.setActiveLeaf(leaf, { focus: true })
-      leaf.view.editor?.focus()
+      if (leaf.view.getMode?.() === 'source')
+        leaf.view.editor?.focus()
       return leaf
     }
     if (destination)

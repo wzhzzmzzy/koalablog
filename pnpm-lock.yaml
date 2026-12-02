@@ -265,6 +265,9 @@ importers:
       devalue:
         specifier: 5.9.4
         version: 5.9.4
+      markdown-it:
+        specifier: 14.3.3
+        version: 14.3.3
       undici:
         specifier: 7.30.1
         version: 7.30.1

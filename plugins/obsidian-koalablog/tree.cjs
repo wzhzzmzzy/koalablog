@@ -297,6 +297,11 @@ class FileTree extends ItemView {
     }
     else {
       row.dataset.id = String(entry.id)
+      const draft = this.plugin.drafts.get(`${this.siteId}/${entry.id}`)
+      if (draft?.unsaved) {
+        row.addClass('koala-unsaved')
+        row.setAttribute('aria-description', '未保存')
+      }
       row.toggleClass('is-active', entry.id === this.activeFile)
       this.fileTitle(row, entry)
       if (entry.renderer === 'svelte') {
@@ -396,6 +401,16 @@ class FileTree extends ItemView {
       menu.showAtMouseEvent(event)
     }
     return item
+  }
+
+  markUnsaved(id, unsaved) {
+    const row = this.list?.querySelector(`[data-id="${id}"]`)
+    if (row) {
+      row.toggleClass('koala-unsaved', unsaved)
+      if (unsaved)
+        row.setAttribute('aria-description', '未保存')
+      else row.removeAttribute('aria-description')
+    }
   }
 
   confirmTrash(siteId, entry) {

@@ -1,6 +1,8 @@
 const { ItemView, MarkdownView, Modal, Notice, Scope, setIcon } = require('obsidian')
 const { installAttachments } = require('./attachments.cjs')
 const { RemoteDraft } = require('./draft.cjs')
+const { articleUrl, followLink } = require('./links.cjs')
+const { installPreview } = require('./preview.cjs')
 
 const NOTE = 'koalablog-file'
 const COMPARE = 'koalablog-compare'
@@ -63,24 +65,54 @@ class RemoteNote extends MarkdownView {
       },
       true,
     )
-    // Native link following would address the local Vault.
-    for (const name of ['click', 'auxclick']) {
-      this.registerDomEvent(
-        this.contentEl,
-        name,
-        (event) => {
-          if (
-            event.target.closest?.('a, .cm-hmd-internal-link, .cm-url')
-            && (event.metaKey || event.ctrlKey || name === 'auxclick')
-          ) {
-            event.preventDefault()
-            event.stopImmediatePropagation()
-            void new Notice('请从博客目录打开目标文章。')
-          }
-        },
-        true,
-      )
+    // Obsidian's own source-mode command hardcodes the markdown view type.
+    // Only redirect a mode change bearing this remote note's identity.
+    const original = leaf.setViewState
+    const pluginView = this
+    const changeState = function (next, ...rest) {
+      if (next.type === 'markdown' && !next.state?.file && next.state?.siteId && next.state.siteId === pluginView.siteId && next.state.remoteId === pluginView.remoteId)
+        next = { ...next, type: NOTE }
+      return original.call(this, next, ...rest)
     }
+    leaf.setViewState = changeState
+    this.register(() => {
+      if (leaf.setViewState === changeState)
+        leaf.setViewState = original
+    })
+    this.preview = installPreview(this)
+    const trigger = this.editMode.triggerClickableToken.bind(this.editMode)
+    this.editMode.triggerClickableToken = (token, destination) => {
+      if (token.type === 'internal-link' || token.type.startsWith('external-')) {
+        const href = token.type === 'internal-link' ? token.text : this.editMode.getClickableTokenHref(token)
+        void followLink(this, href, destination === true ? 'tab' : destination)
+      }
+      else {
+        trigger(token, destination)
+      }
+    }
+    for (const name of ['click', 'auxclick']) {
+      this.registerDomEvent(this.contentEl, name, (event) => {
+        const link = event.target.closest?.('[data-koala-link]')
+        if (!link || event.button > 1)
+          return
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        void followLink(this, link.dataset.koalaLink, event.button === 1 || event.metaKey || event.ctrlKey ? 'tab' : false)
+      }, true)
+    }
+  }
+
+  canShowProperties() { return false }
+
+  get path() {
+    return this.draft ? `${this.draft.file.path.slice(1)}.md` : ''
+  }
+
+  async onSwitchView(event) {
+    event.preventDefault()
+    const state = { ...this.getState(), mode: this.getMode() === 'preview' ? 'source' : 'preview' }
+    const leaf = event.metaKey || event.ctrlKey ? this.app.workspace.getLeaf('split') : this.leaf
+    await leaf.setViewState({ type: NOTE, state, active: true }, { focus: true })
   }
 
   getViewType() {
@@ -92,7 +124,7 @@ class RemoteNote extends MarkdownView {
   }
 
   getState() {
-    return { siteId: this.siteId, remoteId: this.remoteId }
+    return { siteId: this.siteId, remoteId: this.remoteId, mode: this.getMode(), source: this.editMode.sourceMode }
   }
 
   // The host saves on blur and teardown. Only the explicit site command may publish.
@@ -100,6 +132,8 @@ class RemoteNote extends MarkdownView {
   async onOpen() {
     await super.onOpen()
     this.saveEl = this.addAction('save', '保存到博客', () => this.submit())
+    this.webEl = this.addAction('external-link', '打开文章网页', () => this.openWeb(false))
+    this.webEditEl = this.addAction('square-pen', '打开网页编辑器', () => this.openWeb(true))
     this.attachments = installAttachments(this, message => void new Notice(message))
     for (const el of [this.titleEl, this.inlineTitleEl]) {
       if (el)
@@ -113,16 +147,25 @@ class RemoteNote extends MarkdownView {
     const id = state.remoteId ?? this.remoteId
     if (!siteId || !Number.isSafeInteger(id) || id < 1)
       return
-    // Use the native source editor. Live Preview may load a Vault embed before the proxy sees it.
-    await super.setState({ mode: 'source', source: true }, result)
-    if (siteId === this.siteId && id === this.remoteId && this.draft)
+    const same = siteId === this.siteId && id === this.remoteId && this.draft
+    if (same) {
+      this.capture()
+      this.data = this.draft.text
+    }
+    await super.setState({ mode: state.mode ?? this.getMode(), source: state.source ?? this.editMode.sourceMode }, result)
+    if (same) {
+      this.setViewData(this.draft.text, false)
+      this.update()
       return
+    }
+    this.preview.reset()
     this.attachments?.close()
     this.closeComparison()
     this.draft?.views.delete(this)
     this.siteId = siteId
     this.remoteId = id
     this.key = `${siteId}/${id}`
+    this.unsaved = undefined
     this.draft = null
     this.setViewData('', true)
     this.message = '正在读取…'
@@ -152,6 +195,20 @@ class RemoteNote extends MarkdownView {
       this.message = e.message
     }
     this.update()
+  }
+
+  async openWeb(editor) {
+    if (!this.draft)
+      return
+    try {
+      const { siteId } = await this.plugin.connection()
+      if (!this.draft || siteId !== this.siteId)
+        return
+      await this.plugin.openExternal(articleUrl(this.plugin.config.siteUrl, this.draft.file, editor))
+    }
+    catch (error) {
+      void new Notice(error.message)
+    }
   }
 
   refreshTitle() {
@@ -196,6 +253,13 @@ class RemoteNote extends MarkdownView {
       this.saveEl.toggleClass('koala-loading', busy)
       setIcon(this.saveEl, busy ? 'loader-circle' : 'save')
     }
+    const unsaved = Boolean(d?.unsaved)
+    this.saveEl.toggleClass('koala-unsaved', unsaved)
+    if (d && this.unsaved !== unsaved) {
+      this.unsaved = unsaved
+      this.plugin.markUnsaved(this.siteId, d.file.id, unsaved)
+    }
+    this.webEl.disabled = this.webEditEl.disabled = !d
     this.saveEl.disabled = !d || busy
     this.saveEl.setAttribute('aria-busy', String(busy))
     const status = d?.busy
@@ -253,6 +317,11 @@ class RemoteNote extends MarkdownView {
     }
     finally {
       syncViews(d)
+      if (!d.views.size && this.plugin.drafts.get(this.key) === d) {
+        this.plugin.markUnsaved(siteId, d.file.id, d.unsaved)
+        if (!d.unsaved)
+          this.plugin.drafts.delete(this.key)
+      }
     }
   }
 
@@ -420,6 +489,7 @@ class RemoteNote extends MarkdownView {
     const d = this.draft
     d?.views.delete(this)
     this.draft = null
+    this.preview.clear()
     await super.onClose()
     if (!d || d.views.size || this.plugin.drafts.get(this.key) !== d)
       return
@@ -445,8 +515,10 @@ class RemoteNote extends MarkdownView {
     }
     if (!d.busy) {
       button(modal.contentEl, '放弃编辑稿', () => {
-        if (!d.views.size && this.plugin.drafts.get(this.key) === d)
+        if (!d.views.size && this.plugin.drafts.get(this.key) === d) {
           this.plugin.drafts.delete(this.key)
+          this.plugin.markUnsaved(this.siteId, d.file.id, false)
+        }
         modal.close()
       })
     }
