@@ -90,19 +90,19 @@ function installPreview(view) {
     }
   }
 
-  // Each inactive Markdown block is a preview. Selecting it edits the original
-  // characters. HTML and external embeds never become automatic network loads.
-  class Block extends WidgetType {
-    constructor(html) {
+  // Inline replacements stay in the editor line, which owns its height and indentation.
+  class Preview extends WidgetType {
+    constructor(html, block = true) {
       super()
       this.html = html
+      this.block = block
     }
 
-    eq(other) { return other.html === this.html }
+    eq(other) { return other.html === this.html && other.block === this.block }
 
     toDOM(cm) {
-      const el = cm.dom.ownerDocument.createElement('div')
-      el.className = 'koala-live-block markdown-rendered'
+      const el = cm.dom.ownerDocument.createElement(this.block ? 'div' : 'span')
+      el.className = this.block ? 'koala-live-block markdown-rendered' : 'koala-live-inline'
       paint(el, this.html)
       el.onmousedown = (event) => {
         if (event.button !== 0 || event.target.closest('a, button'))
@@ -124,45 +124,110 @@ function installPreview(view) {
     }
   }
 
+  function imagePreview(children) {
+    const images = children.filter(child => child.type === 'image')
+    const html = images.map((_, index) => md.renderer.rules.image(images, index)).join('')
+    return html ? new Preview(html) : null
+  }
+
+  function paragraphLines(doc, token) {
+    const rows = [[]]
+    const open = []
+    for (const child of token.children) {
+      if (child.type === 'hardbreak' || child.type === 'softbreak') {
+        // Each row is a separate DOM fragment. Reopen a link or emphasis on its next line.
+        rows.push([...open])
+      }
+      else {
+        rows[rows.length - 1].push(child)
+        if (child.nesting === 1)
+          open.push(child)
+        else if (child.nesting === -1)
+          open.pop()
+      }
+    }
+    const source = token.content.split('\n')
+    if (rows.length !== source.length || rows.length !== token.map[1] - token.map[0])
+      return null
+    const parts = []
+    for (const [index, children] of rows.entries()) {
+      if (children.every(child => child.type === 'text'))
+        continue
+      const line = doc.line(token.map[0] + index + 1)
+      const text = source[index].trim()
+      const offset = line.text.lastIndexOf(text)
+      if (!text || offset < 0)
+        return null
+      // Keep the editor's list marker, indentation and newline outside the widget.
+      const from = line.from + offset
+      parts.push({
+        from, to: from + text.length,
+        widget: new Preview(md.renderer.renderInline(children, md.options, {}), false),
+        images: imagePreview(children),
+      })
+    }
+    return parts
+  }
+
   function blocks(doc) {
     const tokens = md.parse(doc.toString(), {})
     const result = []
     for (let i = 0; i < tokens.length; i++) {
       const first = tokens[i]
-      if (!first.map || first.level)
+      if (!first.map || ['ordered_list_open', 'bullet_list_open', 'list_item_open'].includes(first.type))
         continue
       let end = i + 1
       if (first.nesting === 1) {
-        while (end < tokens.length && tokens[end].level !== 0)
+        while (end < tokens.length && tokens[end].level > first.level)
           end++
         end++
       }
-      if (first.type !== 'paragraph_open' || tokens[i + 1]?.children?.some(token => token.type !== 'text')) {
-        const html = md.renderer.render(tokens.slice(i, end), md.options, {})
-        const images = tokens.slice(i, end).flatMap(token => (token.children || []).filter(child => child.type === 'image'))
-        const imageHtml = images.map((_, index) => md.renderer.rules.image(images, index)).join('')
+      const group = tokens.slice(i, end)
+      i = end - 1
+      const firstLine = doc.line(first.map[0] + 1)
+      const to = doc.line(first.map[1]).to
+      if (first.type === 'paragraph_open') {
+        const lines = paragraphLines(doc, group[1])
+        if (lines) {
+          for (const line of lines)
+            result.push(line)
+          continue
+        }
+        // A code span or link destination can consume a source newline without a break token.
+        const inline = group[1]
+        const prefix = inline.content.split('\n', 1)[0].trim()
+        const offset = firstLine.text.lastIndexOf(prefix)
         result.push({
-          from: doc.line(first.map[0] + 1).from,
-          to: doc.line(Math.min(doc.lines, first.map[1])).to,
-          widget: new Block(html),
-          images: imageHtml ? new Block(imageHtml) : null,
+          from: firstLine.from + Math.max(0, offset), to,
+          widget: new Preview(md.renderer.renderInline(inline.children, md.options, {}), false),
+          images: imagePreview(inline.children),
         })
       }
-      i = end - 1
+      else {
+        result.push({
+          from: firstLine.from, to,
+          widget: new Preview(md.renderer.render(group, md.options, {})),
+          images: imagePreview(group.flatMap(token => token.children || [])),
+        })
+      }
     }
     return result
   }
   function decorations(state, parts) {
     const ranges = []
+    const selected = state.selection.ranges.map(r => ({
+      from: state.doc.lineAt(r.from).from,
+      to: state.doc.lineAt(r.to).to,
+    }))
     for (const { from, to, widget, images } of parts) {
       if (from >= to)
         continue
-      if (state.selection.ranges.some(r => r.from <= to && r.to >= from)) {
+      if (selected.some(r => r.from <= to && r.to >= from)) {
         if (images)
           ranges.push(Decoration.widget({ widget: images, block: true, side: 1 }).range(to))
       }
       else {
-        ranges.push(Decoration.replace({ widget, block: true }).range(from, to))
+        ranges.push(Decoration.replace({ widget, block: widget.block }).range(from, to))
       }
     }
     return Decoration.set(ranges, true)
