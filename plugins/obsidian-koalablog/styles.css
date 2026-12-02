@@ -53,7 +53,5 @@
 .koala-reading-container { overflow-y: auto; }
 .koala-reading-container > .markdown-preview-view { display: none; }
 .koala-reading { max-width: var(--file-line-width); margin: 0 auto; padding: var(--file-margins); user-select: text; }
-.koala-live-block > :first-child { margin-top: 0; }
-.koala-live-block > :last-child { margin-bottom: 0; }
 .koala-image img { max-width: 100%; height: auto; vertical-align: middle; }
 .koala-tree .koala-drop-target { outline: 1px solid var(--interactive-accent); outline-offset: -1px; }

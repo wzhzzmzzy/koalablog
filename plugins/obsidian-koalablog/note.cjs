@@ -71,8 +71,12 @@ class RemoteNote extends MarkdownView {
     const trigger = this.editMode.triggerClickableToken.bind(this.editMode)
     this.editMode.triggerClickableToken = (token, destination) => {
       if (token.type === 'internal-link' || token.type.startsWith('external-')) {
-        const href = token.type === 'internal-link' ? token.text : this.editMode.getClickableTokenHref(token)
-        void followLink(this, href, destination === true ? 'tab' : destination, token.type === 'internal-link')
+        const href = token.type === 'external-ref-link'
+          ? this.preview.referenceHref(token.text)
+          : token.text
+        // Native relative Markdown links and wikilinks are both called internal-link.
+        const wiki = token.type === 'internal-link' && 'displayText' in token
+        void followLink(this, href, destination === true ? 'tab' : destination, wiki)
       }
       else {
         trigger(token, destination)
@@ -80,12 +84,14 @@ class RemoteNote extends MarkdownView {
     }
     for (const name of ['click', 'auxclick']) {
       this.registerDomEvent(this.contentEl, name, (event) => {
-        const link = event.target.closest?.('[data-koala-link]')
+        const link = event.target.closest?.('[data-koala-link], .cm-embed-block a.internal-link, .cm-embed-block a.external-link')
         if (!link || event.button > 1)
           return
         event.preventDefault()
         event.stopImmediatePropagation()
-        void followLink(this, link.dataset.koalaLink, event.button === 1 || event.metaKey || event.ctrlKey ? 'tab' : false, link.hasAttribute('data-koala-wiki'))
+        const href = link.dataset.koalaLink ?? link.dataset.href ?? link.getAttribute('href')
+        const nativeWiki = link.classList.contains('internal-link') && !link.hasAttribute('data-koala-link') && href?.startsWith('/')
+        void followLink(this, href, event.button === 1 || event.metaKey || event.ctrlKey ? 'tab' : false, link.hasAttribute('data-koala-wiki') || nativeWiki)
       }, true)
     }
   }

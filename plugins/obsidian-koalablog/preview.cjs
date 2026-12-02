@@ -1,4 +1,4 @@
-const { StateEffect, StateField } = require('@codemirror/state')
+const { StateField } = require('@codemirror/state')
 const { Decoration, EditorView, WidgetType } = require('@codemirror/view')
 const MarkdownIt = require('markdown-it')
 const { attachmentRoute, readImage } = require('./attachments.cjs')
@@ -90,183 +90,60 @@ function installPreview(view) {
     }
   }
 
-  // Inline replacements stay in the editor line, which owns its height and indentation.
-  class Preview extends WidgetType {
-    constructor(html, block = true) {
+  // Obsidian owns Markdown layout. Adapt only widgets that would open a resource or
+  // run a renderer on a remote article. Leave the editor's lines and marks intact.
+  class ResourcePreview extends WidgetType {
+    constructor(html, block) {
       super()
       this.html = html
       this.block = block
     }
 
-    eq(other) { return other.html === this.html && other.block === this.block }
-
+    eq(other) { return this.html === other.html && this.block === other.block }
+    ignoreEvent(event) { return Boolean(event.target.closest?.('a, button')) }
     toDOM(cm) {
       const el = cm.dom.ownerDocument.createElement(this.block ? 'div' : 'span')
-      el.className = this.block ? 'koala-live-block markdown-rendered' : 'koala-live-inline'
+      el.className = this.block ? 'markdown-rendered koala-resource' : 'koala-resource'
       paint(el, this.html)
-      el.onmousedown = (event) => {
-        if (event.button !== 0 || event.target.closest('a, button'))
-          return
-        event.preventDefault()
-        let pos = cm.posAtDOM(el)
-        const caret = el.ownerDocument.caretRangeFromPoint?.(event.clientX, event.clientY)
-        const node = caret?.startContainer
-        if (node?.nodeType === 3 && el.contains(node)) {
-          const line = cm.state.doc.lineAt(pos)
-          const offset = line.text.indexOf(node.textContent)
-          if (offset >= 0)
-            pos = line.from + offset + caret.startOffset
-        }
-        cm.dispatch({ selection: { anchor: pos } })
-        cm.focus()
-      }
       return el
     }
   }
 
-  function imagePreview(children) {
-    const images = children.filter(child => child.type === 'image')
-    const html = images.map((_, index) => md.renderer.rules.image(images, index)).join('')
-    return html ? new Preview(html) : null
+  function remoteWidgets(decorations, doc) {
+    const add = []
+    const omitted = new Set()
+    for (let cursor = decorations.iter(); cursor.value; cursor.next()) {
+      const { from, to, value } = cursor
+      const widget = value.spec.widget
+      if (!widget)
+        continue
+      let html
+      if ('href' in widget || 'url' in widget) {
+        // Native widgets retain the source positions even while an active image
+        // is displayed alongside its Markdown instead of replacing it.
+        const source = doc.sliceString(widget.start, widget.end)
+        html = md.renderInline(source)
+      }
+      else if ('html' in widget || ('lang' in widget && 'code' in widget)) {
+        // Keep embedded HTML and third-party code blocks editable as source.
+        omitted.add(value)
+        continue
+      }
+      else if ((widget.tableEl !== undefined || widget.clazz === 'cm-callout') && /!\[|<[a-z!/]|`{3,}|~{3,}/i.test(widget.text)) {
+        // A native table or callout renders its children separately. Resource
+        // markup inside it must obey the same rules as a standalone embed.
+        html = md.render(widget.text)
+      }
+      else {
+        continue
+      }
+      omitted.add(value)
+      const spec = { ...value.spec, widget: new ResourcePreview(html, value.spec.block) }
+      add.push((from === to ? Decoration.widget(spec) : Decoration.replace(spec)).range(from, to))
+    }
+    return omitted.size ? decorations.update({ filter: (_from, _to, value) => !omitted.has(value), add, sort: true }) : decorations
   }
 
-  function paragraphLines(doc, token) {
-    const rows = [[]]
-    const open = []
-    for (const child of token.children) {
-      if (child.type === 'hardbreak' || child.type === 'softbreak') {
-        // Each row is a separate DOM fragment. Reopen a link or emphasis on its next line.
-        rows.push([...open])
-      }
-      else {
-        rows[rows.length - 1].push(child)
-        if (child.nesting === 1)
-          open.push(child)
-        else if (child.nesting === -1)
-          open.pop()
-      }
-    }
-    const source = token.content.split('\n')
-    if (rows.length !== source.length || rows.length !== token.map[1] - token.map[0])
-      return null
-    const parts = []
-    for (const [index, children] of rows.entries()) {
-      if (children.every(child => child.type === 'text'))
-        continue
-      const line = doc.line(token.map[0] + index + 1)
-      const text = source[index].trim()
-      const offset = line.text.lastIndexOf(text)
-      if (!text || offset < 0)
-        return null
-      // Keep the editor's list marker, indentation and newline outside the widget.
-      const from = line.from + offset
-      parts.push({
-        from, to: from + text.length,
-        widget: new Preview(md.renderer.renderInline(children, md.options, {}), false),
-        images: imagePreview(children),
-      })
-    }
-    return parts
-  }
-
-  function blocks(doc) {
-    const tokens = md.parse(doc.toString(), {})
-    const result = []
-    for (let i = 0; i < tokens.length; i++) {
-      const first = tokens[i]
-      if (!first.map || ['ordered_list_open', 'bullet_list_open', 'list_item_open'].includes(first.type))
-        continue
-      let end = i + 1
-      if (first.nesting === 1) {
-        while (end < tokens.length && tokens[end].level > first.level)
-          end++
-        end++
-      }
-      const group = tokens.slice(i, end)
-      i = end - 1
-      const firstLine = doc.line(first.map[0] + 1)
-      const to = doc.line(first.map[1]).to
-      if (first.type === 'paragraph_open') {
-        const lines = paragraphLines(doc, group[1])
-        if (lines) {
-          for (const line of lines)
-            result.push(line)
-          continue
-        }
-        // A code span or link destination can consume a source newline without a break token.
-        const inline = group[1]
-        const prefix = inline.content.split('\n', 1)[0].trim()
-        const offset = firstLine.text.lastIndexOf(prefix)
-        result.push({
-          from: firstLine.from + Math.max(0, offset), to,
-          widget: new Preview(md.renderer.renderInline(inline.children, md.options, {}), false),
-          images: imagePreview(inline.children),
-        })
-      }
-      else {
-        result.push({
-          from: firstLine.from, to,
-          widget: new Preview(md.renderer.render(group, md.options, {})),
-          images: imagePreview(group.flatMap(token => token.children || [])),
-        })
-      }
-    }
-    return result
-  }
-  function decorations(state, parts) {
-    const ranges = []
-    const selected = state.selection.ranges.map(r => ({
-      from: state.doc.lineAt(r.from).from,
-      to: state.doc.lineAt(r.to).to,
-    }))
-    for (const { from, to, widget, images } of parts) {
-      if (from >= to)
-        continue
-      if (selected.some(r => r.from <= to && r.to >= from)) {
-        if (images)
-          ranges.push(Decoration.widget({ widget: images, block: true, side: 1 }).range(to))
-      }
-      else {
-        ranges.push(Decoration.replace({ widget, block: widget.block }).range(from, to))
-      }
-    }
-    return Decoration.set(ranges, true)
-  }
-  const reparse = StateEffect.define()
-  const field = StateField.define({
-    create(state) {
-      const parts = blocks(state.doc)
-      return { parts, decorations: decorations(state, parts) }
-    },
-    update(old, tr) {
-      let parts = old.parts
-      if (tr.effects.some(effect => effect.is(reparse))) {
-        parts = blocks(tr.newDoc)
-      }
-      else if (tr.docChanged) {
-        // Keep typing on the native editor path. Rebuild the changed Markdown
-        // after the user pauses, while untouched preview blocks stay visible.
-        parts = parts.filter(p => !tr.changes.touchesRange(p.from, p.to))
-          .map(p => ({ ...p, from: tr.changes.mapPos(p.from, 1), to: tr.changes.mapPos(p.to, -1) }))
-      }
-      else if (!tr.selection) {
-        return old
-      }
-      return { parts, decorations: decorations(tr.state, parts) }
-    },
-    provide: f => EditorView.decorations.from(f, value => value.decorations),
-  })
-  let timer
-  const live = [field, EditorView.updateListener.of((update) => {
-    if (!update.docChanged)
-      return
-    win.clearTimeout(timer)
-    timer = win.setTimeout(() => {
-      if (update.view.state.field(field, false))
-        update.view.dispatch({ effects: reparse.of(null) })
-    }, 150)
-  })]
-  view.register(() => win.clearTimeout(timer))
   const edit = view.editMode
   const changes = EditorView.updateListener.of((update) => {
     // Obsidian marks programmatic document loads and view synchronization as "set".
@@ -274,10 +151,28 @@ function installPreview(view) {
       view.recordEdit(update)
   })
   const dynamic = edit.getDynamicExtensions
+  let adapted
   edit.getDynamicExtensions = function () {
-    if (!this.sourceMode)
-      this.livePreviewPlugin = live
-    return [dynamic.call(this), changes]
+    const extensions = dynamic.call(this)
+    const live = this.livePreviewPlugin
+    if (!this.sourceMode && live && live !== adapted) {
+      // The block field is per editor. Keep its native value for keyboard and
+      // table editing, but adapt the decorations before CodeMirror mounts them.
+      const blocks = Array.isArray(live) && live.find(ext => ext instanceof StateField
+        && Array.isArray(ext.provides) && ext.provides.some(p => p.facet === EditorView.decorations))
+      if (blocks) {
+        blocks.provides = EditorView.decorations.compute([blocks, 'doc'], state =>
+          remoteWidgets(state.field(blocks), state.doc))
+        adapted = live
+      }
+      else {
+        // An unrecognized host version can still edit remote notes as plain Markdown.
+        const index = extensions.indexOf(live)
+        if (index >= 0)
+          extensions[index] = []
+      }
+    }
+    return [extensions, changes]
   }
 
   const mode = view.previewMode
@@ -307,6 +202,11 @@ function installPreview(view) {
     reading.empty()
   }
   return {
+    referenceHref(label) {
+      const env = {}
+      md.parse(view.getViewData(), env)
+      return env.references?.[md.utils.normalizeReference(label)]?.href
+    },
     reset() {
       clear()
       mode.clear()
