@@ -4,8 +4,8 @@
 
 ## 安装与连接
 
-1. 在仓库根目录运行 `pnpm install --frozen-lockfile`，再运行 `pnpm --filter obsidian-koalablog build`。
-2. 把生成的 `plugins/obsidian-koalablog/dist/koalablog` 整个目录复制到 Vault 的 `.obsidian/plugins/` 下。在 Obsidian 的「第三方插件」设置中启用 Koalablog。
+1. 在博客后台的 Settings → Utilities 中点击「Download plugin ZIP」。也可以从源码运行 `pnpm install --frozen-lockfile` 和 `pnpm --filter obsidian-koalablog build`，安装包位于 `plugins/obsidian-koalablog/dist/koalablog-obsidian.zip`。
+2. 把 ZIP 解压到 Vault 的 `.obsidian/plugins/` 下。在 Obsidian 的「第三方插件」设置中启用 Koalablog。
 3. 使用已升级到本版本、已配置站点标识 的 HTTPS 站点。在网页后台的账户设置中为这台设备签发一个站主 API Token。新管理接口要求数据库中有且只有一个 admin。现有实例沿用原来的数据库，需先按[初始化说明](../../docs/runbooks/explicit-installation-initialization.md#obsidian-site-identity)补齐站点标识，再部署服务端。
 4. 在 Obsidian 密钥库中存入令牌。在 Koalablog 插件设置中填站点地址、密钥名称和代理地址，点「测试并保存连接」。默认代理是 `http://127.0.0.1:8080`。代理需要认证时，另填用户名和代理密码的密钥名称。
 5. 点左侧云朵图标或从命令面板选择「打开 koalablog 目录」。

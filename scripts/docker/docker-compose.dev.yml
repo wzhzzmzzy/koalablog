@@ -21,6 +21,7 @@ services:
       # Mount source code for hot reload
       - ../../:/app
       - /app/node_modules
+      - /app/plugins/obsidian-koalablog/node_modules
       - koalablog-dev-data:/app/data
     working_dir: /app
     command: pnpm run dev

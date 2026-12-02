@@ -90,6 +90,7 @@ docker run -d \
   --name koalablog-dev \
   -p 4321:4321 \
   -v $(pwd):/app \
+  -v /app/plugins/obsidian-koalablog/node_modules \
   -v /app/node_modules \
   koalablog:dev
 ```
