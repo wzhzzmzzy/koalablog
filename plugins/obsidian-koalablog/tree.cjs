@@ -51,7 +51,7 @@ class FileTree extends ItemView {
     action('edit', '新建文章', () => this.create('/'))
     action('layout-template', '从模板新建', () => this.chooseTemplate())
     action('refresh-cw', '刷新目录', () => this.refresh())
-    this.dropOn(tools, '/')
+    this.dropOn(tools, () => '/')
     this.progress = this.contentEl.createDiv({
       cls: 'koala-tree-progress',
       attr: { 'role': 'progressbar', 'aria-label': '正在刷新博客目录', 'hidden': '' },
@@ -60,6 +60,7 @@ class FileTree extends ItemView {
       cls: 'nav-files-container',
       attr: { 'role': 'tree', 'aria-label': '博客文件' },
     })
+    this.dropOn(this.list, () => '/')
     this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => {
       if (leaf?.getRoot() === this.app.workspace.rootSplit)
         this.activeFile = leaf.view.plugin === this.plugin ? leaf.view.remoteId : null
@@ -89,6 +90,7 @@ class FileTree extends ItemView {
   async refresh() {
     if (!this.list)
       return
+    this.plugin.linkSuggest.invalidate()
     const refresh = this.refreshToken = Symbol('tree refresh')
     this.progress.hidden = false
     this.list.setAttribute('aria-busy', 'true')
@@ -313,6 +315,21 @@ class FileTree extends ItemView {
         this.files.set(row, entry)
       }
     }
+    const siteId = this.siteId
+    row.draggable = true
+    row.ondragstart = (event) => {
+      if (row.querySelector('[contenteditable=true], [contenteditable=plaintext-only]'))
+        return event.preventDefault()
+      this.dragged = { siteId, entry: { ...entry }, load }
+      event.dataTransfer.setData(DROP_TYPE, entry.path)
+      event.dataTransfer.effectAllowed = 'move'
+    }
+    row.ondragend = () => {
+      this.dragged = null
+      for (const el of this.contentEl.querySelectorAll('.koala-drop-target'))
+        el.removeClass('koala-drop-target')
+    }
+    this.dropOn(row, () => directory ? entry.path : directoryOf(entry.path))
     const title = row.createDiv({ cls: directory ? 'tree-item-inner nav-folder-title-content' : 'tree-item-inner nav-file-title-content', text: nameOf(entry.path) })
     if (row.hasAttribute('aria-disabled'))
       return item
@@ -322,8 +339,7 @@ class FileTree extends ItemView {
         old.tabIndex = -1
       row.tabIndex = 0
     }
-    const siteId = this.siteId
-    const open = destination => this.plugin.openFile(siteId, entry.id, destination).catch(error => void new Notice(error.message))
+    const open = destination => this.plugin.openFile(siteId, entry.id, destination, true).catch(error => void new Notice(error.message))
     let toggle
     if (directory) {
       const group = item.createDiv({ cls: 'tree-item-children nav-folder-children', attr: { role: 'group' } })
@@ -347,20 +363,8 @@ class FileTree extends ItemView {
         if (group.hidden)
           toggle()
       }
-      this.dropOn(row, entry.path)
       if (this.expanded.has(entry.path))
         toggle()
-    }
-    else {
-      row.draggable = true
-      row.ondragstart = (event) => {
-        this.dragged = { siteId, entry: { ...entry }, load }
-        event.dataTransfer.setData(DROP_TYPE, String(entry.id))
-        event.dataTransfer.effectAllowed = 'move'
-      }
-      row.ondragend = () => {
-        this.dragged = null
-      }
     }
     row.onclick = () => {
       if (title.isContentEditable || load !== this.loadId)
@@ -513,6 +517,25 @@ class FileTree extends ItemView {
     this.ensureTabStop()
   }
 
+  async changeDirectory(from, to) {
+    const oldParent = this.branches.get(directoryOf(from.slice(0, -1)))
+    const expanded = [...this.expanded].filter(prefix => prefix.startsWith(from))
+    if (oldParent) {
+      ++oldParent.version
+      this.remove(oldParent, from)
+      this.footer(oldParent)
+    }
+    for (const prefix of expanded)
+      this.expanded.add(to + prefix.slice(from.length))
+    const parent = this.parentBranch(to.slice(0, -1))
+    ++parent.version
+    this.put(parent, { kind: 'directory', path: to })
+    this.footer(parent)
+    if (oldParent)
+      await this.prune(oldParent.prefix)
+    this.ensureTabStop()
+  }
+
   metadata({ id, path, renderer, private: isPrivate, revision }) {
     return { kind: 'file', id, path, renderer, private: isPrivate, revision }
   }
@@ -604,21 +627,42 @@ class FileTree extends ItemView {
       this.dragged?.load === this.loadId
       && this.dragged.siteId === this.siteId
       && Array.from(event.dataTransfer.types).includes(DROP_TYPE)
+    const allowed = (entry) => {
+      const parent = directoryOf(entry.kind === 'directory' ? entry.path.slice(0, -1) : entry.path)
+      return parent !== prefix() && !(entry.kind === 'directory' && prefix().startsWith(entry.path))
+    }
     target.ondragover = (event) => {
       if (!accepts(event))
         return
+      event.stopPropagation()
       event.preventDefault()
-      event.dataTransfer.dropEffect = 'move'
+      const valid = allowed(this.dragged.entry)
+      event.dataTransfer.dropEffect = valid ? 'move' : 'none'
+      target.toggleClass('koala-drop-target', valid)
     }
-    target.ondrop = (event) => {
+    target.ondragleave = event => {
+      if (!target.contains(event.relatedTarget))
+        target.removeClass('koala-drop-target')
+    }
+    target.ondrop = async (event) => {
       if (!accepts(event))
         return
       event.preventDefault()
       event.stopPropagation()
+      target.removeClass('koala-drop-target')
       const { entry } = this.dragged
       this.dragged = null
-      if (directoryOf(entry.path) !== prefix)
-        void this.plugin.renameFile(this.siteId, entry, prefix + nameOf(entry.path)).catch(error => void new Notice(error.message))
+      if (!allowed(entry))
+        return
+      const path = prefix() + nameOf(entry.path)
+      try {
+        if (entry.kind === 'directory')
+          await this.plugin.moveDirectory(this.siteId, entry.path, path + '/')
+        else await this.plugin.renameFile(this.siteId, entry, path)
+      }
+      catch (error) {
+        void new Notice(error.message)
+      }
     }
   }
 

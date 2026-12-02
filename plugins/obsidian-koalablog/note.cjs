@@ -84,7 +84,7 @@ class RemoteNote extends MarkdownView {
     this.editMode.triggerClickableToken = (token, destination) => {
       if (token.type === 'internal-link' || token.type.startsWith('external-')) {
         const href = token.type === 'internal-link' ? token.text : this.editMode.getClickableTokenHref(token)
-        void followLink(this, href, destination === true ? 'tab' : destination)
+        void followLink(this, href, destination === true ? 'tab' : destination, token.type === 'internal-link')
       }
       else {
         trigger(token, destination)
@@ -97,13 +97,25 @@ class RemoteNote extends MarkdownView {
           return
         event.preventDefault()
         event.stopImmediatePropagation()
-        void followLink(this, link.dataset.koalaLink, event.button === 1 || event.metaKey || event.ctrlKey ? 'tab' : false)
+        void followLink(this, link.dataset.koalaLink, event.button === 1 || event.metaKey || event.ctrlKey ? 'tab' : false, link.hasAttribute('data-koala-wiki'))
       }, true)
     }
   }
 
   // Vault files belong to their registered native view, even when this tab is active.
   canAcceptExtension() { return false }
+
+  // Native quick preview broadcasts by Vault file. All remote notes have file === null.
+  // Only RemoteDraft may propagate edits between views of the same blog article.
+  onInternalDataChange() {
+    const text = this.getViewData()
+    if (this.data !== text) {
+      this.data = text
+      this.loadFrontmatter(text)
+    }
+  }
+
+  onExternalDataChange() {}
 
   canShowProperties() { return false }
 
@@ -164,7 +176,11 @@ class RemoteNote extends MarkdownView {
     this.preview.reset()
     this.attachments?.close()
     this.closeComparison()
-    this.draft?.views.delete(this)
+    const previous = this.draft
+    previous?.views.delete(this)
+    if (previous && !previous.views.size && !previous.unsaved && !previous.busy)
+      this.plugin.drafts.delete(this.key)
+    this.edited = false
     this.siteId = siteId
     this.remoteId = id
     this.key = `${siteId}/${id}`
@@ -239,6 +255,7 @@ class RemoteNote extends MarkdownView {
       return
     const text = this.getViewData()
     if (draft.text !== text) {
+      this.edited = true
       draft.text = text
       syncViews(draft, { content: true })
     }
@@ -286,6 +303,10 @@ class RemoteNote extends MarkdownView {
     const d = this.draft
     if (!d || d.busy || this.plugin.deleting.has(this.key))
       return false
+    if (this.plugin.moving && d.file.path.startsWith(this.plugin.moving)) {
+      void new Notice('目录正在移动，完成后可以保存。')
+      return false
+    }
     this.capture()
     this.message = ''
     const siteId = this.siteId

@@ -19,7 +19,7 @@ function decoded(value) {
   }
 }
 
-async function followLink(view, raw, destination) {
+async function followLink(view, raw, destination, wiki = false) {
   const { Notice, parseLinktext } = require('obsidian')
   if (!view.draft || !raw)
     return
@@ -30,10 +30,22 @@ async function followLink(view, raw, destination) {
         await view.plugin.openExternal(url.href)
       return
     }
-    const text = decoded(raw)
-    const { path, subpath } = parseLinktext(text)
+    const lookup = async (path) => {
+      const { status, data } = await view.request(`/api/sync/files?${new URLSearchParams({ path })}`)
+      if (status === 200)
+        return data.file
+      if (status !== 404 && !(status === 400 && data?.error === 'invalid_path'))
+        throw new Error(`读取链接目标失败（HTTP ${status}）。`)
+    }
+    // A suggested absolute wiki path identifies a blog file even if the Vault has its namesake.
+    const blogPath = wiki && raw.startsWith('/')
+    const text = blogPath ? raw : decoded(raw)
+    let file = blogPath && await lookup(text)
+    const { path, subpath } = file ? { path: text, subpath: '' } : parseLinktext(text)
+    if (!file && blogPath && subpath && path)
+      file = await lookup(path)
     const local = view.app.metadataCache.getFirstLinkpathDest(path, view.path)
-    if (path && local?.extension === 'md') {
+    if (!file && path && local?.extension === 'md') {
       await view.app.workspace.openLinkText(local.path + subpath, '', destination || 'tab')
       return
     }
@@ -42,15 +54,14 @@ async function followLink(view, raw, destination) {
       const base = new URL(articleUrl(view.plugin.config.siteUrl, view.draft.file, false))
       const absolute = decodeURIComponent(new URL(path.split('/').map(encodeURIComponent).join('/'), base).pathname)
       const candidates = new Set([absolute.replace(/\.md$/i, ''), `/${path.replace(/^\.?\//, '').replace(/\.md$/i, '')}`])
-      let file
       for (const candidate of candidates) {
-        const { status, data } = await view.request(`/api/sync/files?${new URLSearchParams({ path: candidate })}`)
-        if (status === 200) {
-          file = data.file
+        if (file)
           break
-        }
-        if (status !== 404)
-          throw new Error(`读取链接目标失败（HTTP ${status}）。`)
+        file = await lookup(candidate)
+      }
+      if (file?.renderer === 'svelte' && blogPath) {
+        await view.plugin.openExternal(articleUrl(view.plugin.config.siteUrl, file, false))
+        return
       }
       if (!file || file.renderer !== 'markdown')
         throw new Error(`找不到可打开的文档 · ${path}`)

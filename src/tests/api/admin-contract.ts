@@ -8,6 +8,7 @@ import { hashApiToken } from '@/lib/auth/api-token'
 import { createSession } from '@/lib/auth/session'
 import { putGlobalConfig } from '@/lib/kv'
 import { PUT as upload } from '@/pages/api/sync/attachments/[...path]'
+import { PATCH as moveDirectory } from '@/pages/api/sync/directory'
 import { GET as open, PATCH, PUT } from '@/pages/api/sync/files/[id]'
 import { GET as list, POST } from '@/pages/api/sync/files/index'
 import { GET as site } from '@/pages/api/sync/site'
@@ -50,6 +51,29 @@ export function adminContract(env: Env) {
   })
 
   describe('owner file protocol', () => {
+    it('moves the entire prefix atomically and preserves file IDs, content and ownership', async () => {
+      const db = connectDB(env)
+      await db.update(markdown).set({ path: '/旅行/子/上海' }).where(eq(markdown.path, '/旅行/上海'))
+      await db.update(markdown).set({ path: '/旅行/他人' }).where(eq(markdown.path, '/only-member'))
+      const before = (await db.select().from(markdown)).filter(f => f.userId === 7 && f.path.startsWith('/旅行/'))
+      const body = { from: '/旅行/', to: '/归档/旅行/' }
+      const move = (from: string, to: string) => call(moveDirectory, 'PATCH', { body: { from, to } })
+      expect((await call(moveDirectory, 'PATCH', { body, site: 'wrong' })).status).toBe(409)
+      expect((await call(moveDirectory, 'PATCH', { body, token: 'member' })).status).toBe(403)
+      expect((await move('/旅行/', '/旅行/子/')).status).toBe(400)
+      expect((await move('/旅行/', '/home/')).status).toBe(409)
+      await saveFile(env, { id: 0, userId: 7, path: '/归档/旅行/其他', content: '', renderer: 'markdown', baseRevision: 0, private: true })
+      expect((await move(body.from, body.to)).status).toBe(409)
+      for (const f of before)
+        expect(await readActiveByIdForOwner(env, f.id, 7)).toMatchObject({ path: f.path, revision: f.revision })
+      expect((await move('/归档/旅行/', '/另处/')).status).toBe(200)
+      expect((await move(body.from, body.to)).status).toBe(200)
+      for (const f of before)
+        expect(await readActiveByIdForOwner(env, f.id, 7)).toMatchObject({ path: `/归档${f.path}`, revision: f.revision + 1, content: f.content, sourceHash: f.sourceHash, private: f.private })
+      expect((await move(body.from, body.to)).status).toBe(404)
+      expect((await db.select().from(markdown).where(eq(markdown.userId, 8)))[0].path).toBe('/旅行/他人')
+    })
+
     it('handshakes and pages immediate children without loading their bodies', async () => {
       const first = await call(site)
       expect(first).toMatchObject({ status: 200, data: { protocolVersion: 1, siteId: expect.any(String) } })

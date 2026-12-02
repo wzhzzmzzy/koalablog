@@ -1,6 +1,7 @@
 const { Notice, Plugin, PluginSettingTab, Setting } = require('obsidian')
 const { NOTE, COMPARE, ComparisonView, RemoteNote, capturePendingEdit } = require('./note.cjs')
 const { createTransport, DEFAULT_PROXY_URL } = require('./transport.cjs')
+const { BlogLinkSuggest } = require('./suggest.cjs')
 const { TREE, FileTree } = require('./tree.cjs')
 
 const defaults = {
@@ -78,6 +79,12 @@ module.exports = class Koalablog extends Plugin {
     this.deleting = new Set()
     this.statusEl = this.addStatusBarItem()
     this.statusEl.setAttribute('role', 'status')
+    this.linkSuggest = new BlogLinkSuggest(this)
+    this.registerEditorSuggest(this.linkSuggest)
+    // Obsidian tries built-in providers first. This provider declines all Vault editors.
+    const providers = this.app.workspace.editorSuggest.suggests
+    providers.splice(providers.indexOf(this.linkSuggest), 1)
+    providers.unshift(this.linkSuggest)
     this.registerView(COMPARE, leaf => new ComparisonView(leaf))
     this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => {
       if (leaf?.view instanceof RemoteNote)
@@ -120,7 +127,7 @@ module.exports = class Koalablog extends Plugin {
       }
       if (config.siteId && data.siteId !== config.siteId)
         throw new Error('站点标识已改变，请重新核对连接设置。')
-      return Object.assign(client, { siteId: data.siteId })
+      return Object.assign(client, { siteId: data.siteId, capabilities: data.capabilities })
     }
     catch (error) {
       await client.close()
@@ -148,7 +155,7 @@ module.exports = class Koalablog extends Plugin {
     try {
       if (
         switching
-        && (this.deleting.size || [...this.creates.values()].includes('sending')
+        && (this.moving || this.deleting.size || [...this.creates.values()].includes('sending')
           || [...this.drafts.values()].some(d => d.dirty || d.pending || d.busy || d.conflict))
       ) {
         throw new Error('当前站点仍有编辑稿或待确认提交，请先保存或对账。')
@@ -217,6 +224,8 @@ module.exports = class Koalablog extends Plugin {
   }
 
   updateTreeFile(siteId, before, after) {
+    if (before?.path !== after?.path)
+      this.linkSuggest.invalidate()
     const previous = before && { ...before }
     return Promise.all(this.app.workspace.getLeavesOfType(TREE)
       .filter(leaf => leaf.view.siteId === siteId)
@@ -230,11 +239,21 @@ module.exports = class Koalablog extends Plugin {
     })
   }
 
-  async openFile(siteId, id, destination) {
+  async openFile(siteId, id, destination, fromTree = false) {
     const key = `${siteId}/${id}`
     const workspace = this.app.workspace
     const open = async (existing) => {
-      const leaf = existing || workspace.getLeaf(destination || 'tab')
+      let reuse
+      if (fromTree && !destination && !existing) {
+        const leaf = workspace.getMostRecentLeaf()
+        const view = leaf?.view
+        if (!leaf?.pinned && !leaf?.working && view instanceof RemoteNote && view.siteId === siteId && view.draft) {
+          view.capture()
+          if (!view.edited && !view.draft.unsaved && !view.draft.busy && !view.editingTitle && !view.pathCommit)
+            reuse = leaf
+        }
+      }
+      const leaf = existing || reuse || workspace.getLeaf(destination || 'tab')
       if (!existing)
         await leaf.setViewState({ type: NOTE, active: true, state: { siteId, remoteId: id } })
       await workspace.revealLeaf(leaf)
@@ -303,6 +322,59 @@ module.exports = class Koalablog extends Plugin {
     finally {
       if (this.creates.get(key) === 'sending')
         this.creates.delete(key)
+    }
+  }
+
+  async moveDirectory(siteId, from, to) {
+    if (to.startsWith(from))
+      throw new Error('不能将目录移入自身或子目录。')
+    const client = await this.connection()
+    if (!client.capabilities.includes('move-directory'))
+      throw new Error('请先更新博客服务端，以支持整目录移动。')
+    if (this.moving)
+      throw new Error('正在移动目录，请稍后再试。')
+    for (const draft of this.drafts.values()) {
+      if (draft.file.path.startsWith(from) && (draft.busy || draft.pending || draft.conflict))
+        throw new Error('目录中有待确认的提交，请先处理。')
+    }
+    this.moving = from
+    try {
+      const { status, data } = await this.requestFor(siteId, '/api/sync/directory', { method: 'PATCH', json: { from, to } })
+      if (status === 409 && data?.error === 'path_conflict')
+        throw new Error('目标已有同名文件或目录，整目录保留在原位。')
+      if (status !== 200 || !Array.isArray(data?.files))
+        throw responseError(status)
+      for (const file of data.files) {
+        const draft = this.drafts.get(`${siteId}/${file.id}`)
+        if (!draft || draft.file.revision >= file.revision)
+          continue
+        if (draft.file.revision + 1 === file.revision && draft.file.path === from + file.path.slice(to.length)) {
+          draft.file = { ...draft.file, ...file }
+        }
+        else {
+          draft.conflict = true
+        }
+        for (const view of draft.views) {
+          view.refreshTitle()
+          view.update()
+        }
+      }
+      this.linkSuggest.invalidate()
+      for (const leaf of this.app.workspace.getLeavesOfType(TREE)) {
+        if (leaf.view.siteId === siteId)
+          await leaf.view.changeDirectory(from, to)
+      }
+      void new Notice(`已移动 ${data.files.length} 篇文章 · ${to}`)
+    }
+    catch (error) {
+      if (['TIMEOUT', 'CONNECTION_FAILED', 'INVALID_RESPONSE', 'ABORTED'].includes(error.code)) {
+        await this.refreshTree()
+        throw new Error('移动结果待确认，请在目录中核对原路径和目标路径。')
+      }
+      throw error
+    }
+    finally {
+      this.moving = null
     }
   }
 
