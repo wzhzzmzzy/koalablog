@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
+const { EditorState } = require('@codemirror/state')
 const { RemoteDraft } = require('./draft.cjs')
 
 const article = { id: 7, path: '/旧址', revision: 2, content: '已发布', private: false, renderer: 'markdown' }
@@ -63,4 +64,17 @@ test('版本冲突停止提交，原编辑稿可对照', async () => {
   await draft.save(() => assert.fail('需要用户处理冲突'))
   assert.equal(draft.conflict, true)
   assert.equal(draft.text, '未公开')
+})
+
+test('编辑和撤销保留原始混合换行，未编辑区间逐字不变', () => {
+  const draft = new RemoteDraft({ ...article, content: '甲\r\n乙\n丙\r丁' })
+  const state = EditorState.create({ doc: draft.text })
+  const input = state.update({ changes: [{ from: 1, insert: '增' }, { from: 4, to: 5, insert: '改\n行' }] })
+  draft.text = draft.textAfterEdit(input)
+  assert.equal(draft.text, '甲增\r\n乙\n改\r行\r丁')
+  assert.equal(draft.dirty, true)
+  const undo = input.state.update({ changes: input.changes.invert(state.doc) })
+  draft.text = draft.textAfterEdit(undo)
+  assert.equal(draft.text, draft.file.content)
+  assert.equal(draft.dirty, false)
 })
