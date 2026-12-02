@@ -11,6 +11,9 @@ import { listApiTokens, listUsersWithFileStats } from '@/db/user'
 import DashboardShell from '@/layouts/dashboard-shell.astro'
 import { CatppuccinTheme } from '@/lib/const/config'
 import { globalConfig } from '@/lib/kv'
+// eslint-disable-next-line antfu/no-import-dist -- Vite publishes the built install archive as a hashed static asset.
+import pluginDownload from '../../../plugins/obsidian-koalablog/dist/koalablog-obsidian.zip?url'
+import pluginManifest from '../../../plugins/obsidian-koalablog/manifest.json'
 
 const saveResult = Astro.getActionResult(actions.form.settings)
 
@@ -389,9 +392,16 @@ const secondaryButtonClass = 'inline-flex h-8 items-center justify-center rounde
         <div class="settings-section-grid">
           <header class="settings-section-heading">
             <h2 id="settings-utility-title">Utilities</h2>
-            <p>Import a local workspace or export a portable archive.</p>
+            <p>Workspace tools and desktop integrations.</p>
           </header>
           <div class="settings-section-content">
+            <div class="flex flex-wrap items-center justify-between gap-4 border-b border-border py-4">
+              <div class="settings-row-copy">
+                <span>Obsidian plugin · v{pluginManifest.version}</span>
+                <p>Extract the ZIP into your vault’s <code>.obsidian/plugins/</code> folder, then enable Koalablog in Obsidian.</p>
+              </div>
+              <a class={secondaryButtonClass} href={pluginDownload} download={`koalablog-obsidian-${pluginManifest.version}.zip`}>Download plugin ZIP</a>
+            </div>
             <ImportFile client:only="svelte" />
             <ExportZip client:only="svelte" />
           </div>

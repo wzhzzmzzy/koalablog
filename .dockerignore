@@ -6,6 +6,9 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+plugins/obsidian-koalablog/node_modules/
+plugins/obsidian-koalablog/dist/
+
 # Build outputs (will be built inside container)
 dist/
 .output/

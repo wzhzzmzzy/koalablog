@@ -569,6 +569,31 @@ export async function renameOwnedFile(env: Env, userId: number, id: number, base
   return current ? { error: 'source_conflict' as const, file: current } : { error: 'not_found' as const }
 }
 
+/** A directory is a path prefix. Move every active descendant with one SQLite statement. */
+export async function moveOwnedDirectory(env: Env, userId: number, source: string, destination: string) {
+  const from = parseAbsolutePathPrefix(source)
+  const to = parseAbsolutePathPrefix(destination)
+  if (!from.ok || !to.ok || from.value !== source || to.value !== destination
+    || source === '/' || destination === '/' || destination.startsWith(source)) {
+    throw new FileInputError('invalid_path', 'Invalid directory move')
+  }
+
+  const db: BaseSQLiteDatabase<'async', unknown, typeof import('./schema')> = connectDB(env)
+  const withinSource = and(eq(markdown.userId, userId), isNull(markdown.deletedAt), sql`instr(${markdown.path}, ${source}) = 1`)
+  const targetName = destination.slice(0, -1)
+  const occupied = sql`exists (select 1 from markdown target where target.deletedAt is null
+    and (target.path = ${targetName} or instr(target.path, ${destination}) = 1))`
+  const files = await db.update(markdown).set({
+    path: sql`${destination} || substr(${markdown.path}, length(${source}) + 1)`,
+    updatedAt: new Date(),
+    revision: sql`${markdown.revision} + 1`,
+  }).where(and(withinSource, sql`not ${occupied}`)).returning(fileMetadata)
+  if (files.length)
+    return { files }
+  const [remaining] = await db.select({ id: markdown.id }).from(markdown).where(withinSource).limit(1)
+  return { error: remaining ? 'path_conflict' as const : 'not_found' as const }
+}
+
 export async function trashByIdForOwner(env: Env, id: number, userId: number, baseRevision: number): Promise<SaveFileResult> {
   const [file] = await connectDB(env).update(markdown).set({
     deletedAt: new Date(),

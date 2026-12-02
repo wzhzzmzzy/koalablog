@@ -1,4 +1,7 @@
+import type { AstroIntegration } from 'astro'
+import { execFileSync } from 'node:child_process'
 import process from 'node:process'
+import { fileURLToPath } from 'node:url'
 import cloudflare from '@astrojs/cloudflare'
 import svelte from '@astrojs/svelte'
 import tailwindcss from '@tailwindcss/vite'
@@ -39,6 +42,17 @@ export default defineConfig({
     },
   },
   integrations: [
+    {
+      name: 'obsidian-plugin-download',
+      hooks: {
+        'astro:config:setup': ({ command }) => {
+          if (command === 'build' || command === 'dev') {
+            const script = fileURLToPath(new URL('./plugins/obsidian-koalablog/build.cjs', import.meta.url))
+            execFileSync(process.execPath, [script], { stdio: 'inherit' })
+          }
+        },
+      },
+    } satisfies AstroIntegration,
     svelte(),
     process.env.SONDA_ENABLED === '1' ? Sonda({ server: true }) : null,
     metaTags(),
