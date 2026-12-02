@@ -97,7 +97,6 @@ function installAttachments(view, notify) {
         if (view.getViewData() === before)
           view.editor.replaceRange(markdown, from, to)
         else view.editor.replaceRange(markdown, view.editor.getCursor('to'))
-        view.capture()
       }
       catch (error) {
         notify(error.message)

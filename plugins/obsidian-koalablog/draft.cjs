@@ -1,3 +1,7 @@
+function editorText(text) {
+  return text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text
+}
+
 class RemoteDraft {
   constructor(file) {
     this.views = new Set()
@@ -14,6 +18,33 @@ class RemoteDraft {
 
   get unsaved() {
     return this.dirty || Boolean(this.pending) || this.conflict
+  }
+
+  textAfterEdit({ startState, state, changes }) {
+    const next = state.doc.toString()
+    if (next === editorText(this.file.content))
+      return this.file.content
+    if (!this.text.includes('\r'))
+      return next
+
+    // CodeMirror positions count every line break as one character. Keep the
+    // original separators outside edited ranges, including in mixed-ending files.
+    const breaks = [...this.text.matchAll(/\r\n|[\r\n]/g)]
+    const rawOffset = (pos) => {
+      const line = startState.doc.lineAt(pos)
+      const previous = breaks[line.number - 2]
+      return (previous ? previous.index + previous[0].length : 0) + pos - line.from
+    }
+    const chunks = []
+    let cursor = 0
+    changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
+      const line = startState.doc.lineAt(from).number
+      const separator = (breaks[line - 1] || breaks[line - 2])[0]
+      chunks.push(this.text.slice(cursor, rawOffset(from)), inserted.sliceString(0, inserted.length, separator))
+      cursor = rawOffset(to)
+    })
+    chunks.push(this.text.slice(cursor))
+    return chunks.join('')
   }
 
   async save(request, newPath) {
@@ -60,4 +91,4 @@ class RemoteDraft {
     }
   }
 }
-module.exports = { RemoteDraft }
+module.exports = { editorText, RemoteDraft }

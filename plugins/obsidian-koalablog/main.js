@@ -1,5 +1,5 @@
 const { Notice, Plugin, PluginSettingTab, Setting } = require('obsidian')
-const { NOTE, COMPARE, ComparisonView, RemoteNote, capturePendingEdit } = require('./note.cjs')
+const { NOTE, COMPARE, ComparisonView, RemoteNote } = require('./note.cjs')
 const { createTransport, DEFAULT_PROXY_URL } = require('./transport.cjs')
 const { BlogLinkSuggest } = require('./suggest.cjs')
 const { TREE, FileTree } = require('./tree.cjs')
@@ -93,12 +93,6 @@ module.exports = class Koalablog extends Plugin {
     }))
     this.registerView(TREE, leaf => new FileTree(leaf, this))
     this.registerView(NOTE, leaf => new RemoteNote(leaf, this))
-    this.registerEvent(
-      this.app.workspace.on('editor-change', (_editor, info) => {
-        if (info instanceof RemoteNote && info.draft)
-          info.capture()
-      }),
-    )
     this.addSettingTab(new BlogSettings(this))
     this.addRibbonIcon('cloud', '打开 koalablog', () => this.showTree())
     this.addCommand({ id: 'open-tree', name: '打开 koalablog 目录', callback: () => this.showTree() })
@@ -248,7 +242,6 @@ module.exports = class Koalablog extends Plugin {
         const leaf = workspace.getMostRecentLeaf()
         const view = leaf?.view
         if (!leaf?.pinned && !leaf?.working && view instanceof RemoteNote && view.siteId === siteId && view.draft) {
-          view.capture()
           if (!view.edited && !view.draft.unsaved && !view.draft.busy && !view.editingTitle && !view.pathCommit)
             reuse = leaf
         }
@@ -434,7 +427,6 @@ module.exports = class Koalablog extends Plugin {
     if (this.deleting.has(key))
       return
     const draft = this.drafts.get(key)
-    capturePendingEdit(draft)
     if (draft?.dirty || draft?.pending || draft?.busy || draft?.conflict)
       throw new Error('这篇文章还有编辑稿或待确认的保存，请先处理后再删除。')
 
@@ -454,7 +446,6 @@ module.exports = class Koalablog extends Plugin {
         throw responseError(status)
       await this.updateTreeFile(siteId, entry, null)
       const current = this.drafts.get(key)
-      capturePendingEdit(current)
       if (current?.dirty) {
         void new Notice('文章已移入回收站。删除期间输入的文字仍在编辑稿中，请先复制或在网页后台恢复文章。')
       }

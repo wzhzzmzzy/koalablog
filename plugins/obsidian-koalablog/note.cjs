@@ -1,6 +1,6 @@
 const { ItemView, MarkdownView, Modal, Notice, Scope, setIcon } = require('obsidian')
 const { installAttachments } = require('./attachments.cjs')
-const { RemoteDraft } = require('./draft.cjs')
+const { editorText, RemoteDraft } = require('./draft.cjs')
 const { articleUrl, followLink } = require('./links.cjs')
 const { installPreview } = require('./preview.cjs')
 
@@ -12,26 +12,14 @@ function button(parent, text, action) {
   return element
 }
 
-function syncViews(draft, { content = false, title = false } = {}) {
+function syncViews(draft, { content = false, title = false, origin } = {}) {
+  const text = content ? editorText(draft.text) : null
   for (const view of draft.views) {
-    if (content && view.getViewData() !== draft.text)
-      view.setViewData(draft.text, false)
+    if (content && view !== origin && view.getViewData() !== text)
+      view.setViewData(text, false)
     if (title)
       view.refreshTitle()
     view.update()
-  }
-}
-
-// editor-change can arrive after a click or a server acknowledgement.
-function capturePendingEdit(draft, previousText = draft?.text) {
-  if (!draft)
-    return
-  for (const view of draft.views) {
-    const text = view.getViewData()
-    if (text !== previousText && text !== draft.text) {
-      view.capture()
-      break
-    }
   }
 }
 
@@ -164,12 +152,11 @@ class RemoteNote extends MarkdownView {
       return
     const same = siteId === this.siteId && id === this.remoteId && this.draft
     if (same) {
-      this.capture()
-      this.data = this.draft.text
+      this.data = editorText(this.draft.text)
     }
     await super.setState({ mode: state.mode ?? this.getMode(), source: state.source ?? this.editMode.sourceMode }, result)
     if (same) {
-      this.setViewData(this.draft.text, false)
+      this.setViewData(editorText(this.draft.text), false)
       this.update()
       return
     }
@@ -207,7 +194,7 @@ class RemoteNote extends MarkdownView {
       draft.views.add(this)
       this.draft = draft
       this.message = ''
-      this.setViewData(draft.text, true)
+      this.setViewData(editorText(draft.text), true)
       this.refreshTitle()
     }
     catch (e) {
@@ -249,18 +236,15 @@ class RemoteNote extends MarkdownView {
     }
   }
 
-  capture() {
+  recordEdit(update) {
     const draft = this.draft
-    if (!draft || !this.editor)
+    if (!draft || this.currentMode !== this.editMode)
       return
-    const text = this.getViewData()
-    if (draft.text !== text) {
+    const text = draft.textAfterEdit(update)
+    if (text !== draft.text) {
       this.edited = true
       draft.text = text
-      syncViews(draft, { content: true })
-    }
-    else {
-      this.update()
+      syncViews(draft, { content: true, origin: this })
     }
   }
 
@@ -307,18 +291,15 @@ class RemoteNote extends MarkdownView {
       void new Notice('目录正在移动，完成后可以保存。')
       return false
     }
-    this.capture()
     this.message = ''
     const siteId = this.siteId
     const before = d.file
-    const sent = d.text
     try {
       if (d.conflict)
         throw new Error('请先对照远端版本。')
       const result = d.save(this.request, newPath)
       syncViews(d)
       const submitted = await result
-      capturePendingEdit(d, sent)
       syncViews(d, { content: true, title: before.path !== d.file.path })
       if (submitted) {
         if (newPath !== undefined)
@@ -468,7 +449,6 @@ class RemoteNote extends MarkdownView {
         detail.setText('提交状态已变化，请重新对照。')
         return
       }
-      this.capture()
       detail.empty()
       detail.createEl('h4', { text: `${remote.path} · 远端版本 ${remote.revision}` })
       detail.createEl('pre', { text: remote.content })
@@ -482,7 +462,6 @@ class RemoteNote extends MarkdownView {
       const resolve = (keep) => {
         if (sequence !== panel.sequence || d !== this.draft || d.busy)
           return
-        this.capture()
         if (d.text !== reviewed.text || d.file !== reviewed.file || d.pending !== reviewed.pending) {
           void new Notice('编辑稿或提交状态已有变化，请重新核对。')
           return this.compare()
@@ -509,7 +488,6 @@ class RemoteNote extends MarkdownView {
 
   async onClose() {
     this.closeComparison()
-    this.capture()
     const d = this.draft
     d?.views.delete(this)
     this.draft = null
@@ -570,4 +548,4 @@ class ComparisonView extends ItemView {
     this.note = null
   }
 }
-module.exports = { capturePendingEdit, NOTE, COMPARE, ComparisonView, RemoteNote }
+module.exports = { NOTE, COMPARE, ComparisonView, RemoteNote }

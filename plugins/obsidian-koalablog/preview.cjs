@@ -268,11 +268,16 @@ function installPreview(view) {
   })]
   view.register(() => win.clearTimeout(timer))
   const edit = view.editMode
+  const changes = EditorView.updateListener.of((update) => {
+    // Obsidian marks programmatic document loads and view synchronization as "set".
+    if (update.docChanged && update.transactions.some(tr => tr.docChanged && !tr.isUserEvent('set')))
+      view.recordEdit(update)
+  })
   const dynamic = edit.getDynamicExtensions
   edit.getDynamicExtensions = function () {
     if (!this.sourceMode)
       this.livePreviewPlugin = live
-    return dynamic.call(this)
+    return [dynamic.call(this), changes]
   }
 
   const mode = view.previewMode
