@@ -1,6 +1,5 @@
-import { Buffer } from 'node:buffer'
-import { ProxyAgent } from 'undici'
 import { endpoint, failure } from './endpoint'
+import { ProxyAgent } from './undici-proxy.cjs'
 
 export function desktopProxy(proxyUrl: string, proxyUsername: string, proxyPassword: string) {
   const proxy = endpoint(proxyUrl, ['http:', 'https:', 'socks5:', 'socks5h:'], '代理')
@@ -16,7 +15,7 @@ export function desktopProxy(proxyUrl: string, proxyUsername: string, proxyPassw
       options.password = proxyPassword
     }
     else {
-      options.token = `Basic ${Buffer.from(`${proxyUsername}:${proxyPassword}`).toString('base64')}`
+      options.token = `Basic ${btoa(Array.from(new TextEncoder().encode(`${proxyUsername}:${proxyPassword}`), byte => String.fromCharCode(byte)).join(''))}`
     }
   }
   return new ProxyAgent(options)

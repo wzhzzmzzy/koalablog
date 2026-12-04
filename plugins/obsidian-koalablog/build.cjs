@@ -20,7 +20,7 @@ async function main() {
     target: 'node22',
     write: false,
   })
-  await build({
+  const app = await build({
     absWorkingDir: __dirname,
     entryPoints: ['src/main.ts'],
     outdir,
@@ -28,6 +28,7 @@ async function main() {
     // Obsidian loads the constructor directly with require().
     footer: { js: 'module.exports = module.exports.default;' },
     platform: 'browser',
+    metafile: true,
     minify: true,
     keepNames: true,
     plugins: [{
@@ -40,6 +41,10 @@ async function main() {
     target: ['es2022', 'safari16.4'],
     external: ['obsidian', 'node:*', ...builtinModules, '@codemirror/state', '@codemirror/view'],
   })
+  for (const output of Object.values(app.metafile.outputs)) {
+    if (output.imports.some(({ path }) => /^(?:node:)?fs(?:\/|$)/.test(path)))
+      throw new Error('The Obsidian runtime must not import the filesystem.')
+  }
   for (const name of ['manifest.json', 'styles.css'])
     await fs.copyFile(path.join(__dirname, name), path.join(outdir, name))
 

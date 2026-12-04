@@ -3,8 +3,10 @@ import type { DecorationSet } from '@codemirror/view'
 import type { RemoteNote } from './note'
 import { Decoration, EditorView, WidgetType } from '@codemirror/view'
 import MarkdownIt from 'markdown-it'
+import { sanitizeHTMLToDom } from 'obsidian'
 import { attachmentRoute, readImage } from './attachment-data'
 import { adaptBlocks } from './host'
+import { message, record } from './protocol'
 import { decoded } from './urls'
 
 const md = new MarkdownIt({ html: false, breaks: true, linkify: false })
@@ -34,7 +36,7 @@ md.inline.ruler.before('link', 'koala-wiki', (state, silent) => {
 md.renderer.rules.koala_link = (tokens, i) => `<a class="internal-link" href="#" data-koala-wiki data-koala-link="${escape(tokens[i].attrGet('href') ?? '')}">${escape(tokens[i].content)}</a>`
 
 function installPreview(view: RemoteNote) {
-  const win = view.contentEl.win as Window & typeof globalThis
+  const win = view.contentEl.win as typeof window
   interface ImageResource { controller: AbortController, promise: Promise<string> }
   const resources = new Map<string, ImageResource>()
   function clear() {
@@ -64,7 +66,7 @@ function installPreview(view: RemoteNote) {
     return promise
   }
   function paint(el: HTMLElement, html: string) {
-    el.innerHTML = html
+    el.replaceChildren(sanitizeHTMLToDom(html))
     for (const holder of el.querySelectorAll<HTMLElement>('[data-koala-image]')) {
       const target = holder.dataset.koalaImage!
       const label = holder.textContent
@@ -74,10 +76,10 @@ function installPreview(view: RemoteNote) {
         holder.createEl('img', { attr: { src: url, alt: label } })
       }
       if (route) {
-        const load = () => imageURL(route).then(show).catch((error) => {
-          if (error.name === 'AbortError')
+        const load = () => imageURL(route).then(show).catch((error: unknown) => {
+          if (record(error).name === 'AbortError')
             return
-          holder.setText(`${label} · ${error.message} `)
+          holder.setText(`${label} · ${message(error)} `)
           holder.createEl('button', { text: '重试' }).onclick = load
         })
         void load()
@@ -105,8 +107,7 @@ function installPreview(view: RemoteNote) {
     eq(other: ResourcePreview) { return this.html === other.html && this.block === other.block }
     ignoreEvent(event: Event) { return Boolean((event.target as Element | null)?.closest?.('a, button')) }
     toDOM(cm: EditorView) {
-      const el = cm.dom.ownerDocument.createElement(this.block ? 'div' : 'span')
-      el.className = this.block ? 'markdown-rendered koala-resource' : 'koala-resource'
+      const el = cm.dom.doc.createDocumentFragment().createEl(this.block ? 'div' : 'span', { cls: this.block ? 'markdown-rendered koala-resource' : 'koala-resource' })
       paint(el, this.html)
       return el
     }
@@ -117,13 +118,16 @@ function installPreview(view: RemoteNote) {
     const omitted = new Set<Decoration>()
     for (let cursor = decorations.iter(); cursor.value; cursor.next()) {
       const { from, to, value } = cursor
-      const widget = value.spec.widget
-      if (!widget)
-        continue
+      const nativeSpec = record(value.spec)
+      const widget = record(nativeSpec.widget)
       let html
       if ('href' in widget || 'url' in widget) {
         // Native widgets retain the source positions even while an active image
         // is displayed alongside its Markdown instead of replacing it.
+        if (typeof widget.start !== 'number' || typeof widget.end !== 'number' || widget.start < 0 || widget.end < widget.start || widget.end > doc.length) {
+          omitted.add(value)
+          continue
+        }
         const source = doc.sliceString(widget.start, widget.end)
         html = md.renderInline(source)
       }
@@ -132,7 +136,7 @@ function installPreview(view: RemoteNote) {
         omitted.add(value)
         continue
       }
-      else if ((widget.tableEl !== undefined || widget.clazz === 'cm-callout') && /!\[|<[a-z!/]|`{3,}|~{3,}/i.test(widget.text)) {
+      else if ((widget.tableEl !== undefined || widget.clazz === 'cm-callout') && typeof widget.text === 'string' && /!\[|<[a-z!/]|`{3,}|~{3,}/i.test(widget.text)) {
         // A native table or callout renders its children separately. Resource
         // markup inside it must obey the same rules as a standalone embed.
         html = md.render(widget.text)
@@ -141,7 +145,7 @@ function installPreview(view: RemoteNote) {
         continue
       }
       omitted.add(value)
-      const spec = { ...value.spec, widget: new ResourcePreview(html, value.spec.block) }
+      const spec = { ...nativeSpec, widget: new ResourcePreview(html, nativeSpec.block === true) }
       add.push((from === to ? Decoration.widget(spec) : Decoration.replace(spec)).range(from, to))
     }
     return omitted.size ? decorations.update({ filter: (_from, _to, value) => !omitted.has(value), add, sort: true }) : decorations

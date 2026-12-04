@@ -105,7 +105,7 @@ export class RemoteDraft {
       if (status >= 400 && status < 500 && ![408, 429].includes(status)) {
         const reason = record(data).error
         this.state = { kind: reason === 'source_conflict' && status === 409 ? 'conflict' : 'idle' }
-        throw new Error(this.conflict ? '远端已有更新，请对照两个版本。' : `提交未执行（${reason || status}）`)
+        throw new Error(this.conflict ? '远端已有更新，请对照两个版本。' : `提交未执行（${typeof reason === 'string' && reason ? reason : status}）`)
       }
       throw new Error('保存结果待确认，请先对照远端。')
     }

@@ -8,7 +8,7 @@
 2. 把 ZIP 解压到 Vault 的 `.obsidian/plugins/` 下。在 Obsidian 的「第三方插件」设置中启用 Koalablog。
 3. 使用已升级到本版本、已配置站点标识的 HTTPS 站点。在网页后台的账户设置中为这台设备签发一个站主 API Token。新管理接口要求数据库中有且只有一个 admin。现有实例沿用原来的数据库，需先按[初始化说明](../../docs/runbooks/explicit-installation-initialization.md#obsidian-site-identity)补齐站点标识，再部署服务端。
 4. 在 Obsidian 密钥库中存入令牌。在 Koalablog 插件设置中填站点地址和密钥名称，点「测试并保存连接」。默认跟随设备的网络设置。桌面可以单独为博客指定 HTTP、HTTPS 或 SOCKS5 代理。如果 iPhone 同步到了桌面代理配置，在手机密钥库中添加设备令牌，再在插件设置中确认「此设备使用本机网络」。此选择只记在当前设备和 Vault。
-5. 点左侧云朵图标或从命令面板选择「打开 koalablog 目录」。
+5. 点左侧云朵图标或从命令面板选择「打开博客目录」。
 
 Obsidian 插件和命令行共用 `/api/sync`。从 0.1.x 升级时，先部署新版 Koalablog 服务端，再替换插件目录内的 `main.js`、`manifest.json` 和 `styles.css` 并重新启用。保留 `data.json` 可沿用站点地址、密钥引用和代理设置。
 

@@ -51,7 +51,8 @@ export function message(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 export function code(error: unknown) {
-  return String(record(error).code ?? '')
+  const value = record(error).code
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 }
 export function responseError(status: number) {
   if (status === 401 || status === 403)

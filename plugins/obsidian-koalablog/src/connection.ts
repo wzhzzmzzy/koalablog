@@ -20,7 +20,7 @@ export async function connect(app: App, config: Config, desktop: boolean, allowM
   const proxyPassword = proxyUrl && config.proxySecret && secrets?.getSecret(config.proxySecret)
   if (!token || (proxyUrl && config.proxySecret && !proxyPassword))
     throw new Error('找不到指定的密钥，请检查 Obsidian 密钥库。')
-  const client = createTransport({ ...config, proxyUrl, token, proxyPassword: proxyPassword || undefined }, desktop)
+  const client = await createTransport({ ...config, proxyUrl, token, proxyPassword: proxyPassword || undefined }, desktop)
   try {
     const { status, data } = await client.request('/api/sync/site')
     if (status !== 200)

@@ -12,9 +12,11 @@ import { articleUrl } from './urls'
 
 const NOTE = 'koalablog-file'
 const COMPARE = 'koalablog-compare'
-function button(parent: HTMLElement, text: string, action: () => void) {
+function button(parent: HTMLElement, text: string, action: () => void | Promise<void>) {
   const element = parent.createEl('button', { text })
-  element.onclick = action
+  element.onclick = () => {
+    void Promise.resolve().then(action).catch(error => new Notice(message(error)))
+  }
   return element
 }
 
@@ -80,11 +82,11 @@ class RemoteNote extends MarkdownView {
     )
     // Obsidian's own source-mode command hardcodes the markdown view type.
     // Only redirect a mode change bearing this remote note's identity.
-    const original = leaf.setViewState
+    const original = leaf.setViewState.bind(leaf)
     const changeState: WorkspaceLeaf['setViewState'] = (next, ...rest) => {
       if (next.type === 'markdown' && !next.state?.file && next.state?.siteId && next.state.siteId === this.siteId && next.state.remoteId === this.remoteId)
         next = { ...next, type: NOTE }
-      return original.call(leaf, next, ...rest)
+      return original(next, ...rest)
     }
     leaf.setViewState = changeState
     this.register(() => {
@@ -244,7 +246,7 @@ class RemoteNote extends MarkdownView {
       const { siteId } = await this.plugin.connection()
       if (!this.draft || siteId !== this.siteId)
         return
-      await this.plugin.openExternal(articleUrl(this.plugin.config.siteUrl, this.draft.file, editor))
+      this.plugin.openExternal(articleUrl(this.plugin.config.siteUrl, this.draft.file, editor))
     }
     catch (error) {
       void new Notice(message(error))
@@ -312,7 +314,7 @@ class RemoteNote extends MarkdownView {
             : '已保存'
     const label = d ? [d.file.private ? '私密' : '公开 · 保存后读者可见', status, this.message].filter(Boolean).join(' · ') : this.message
     this.saveEl.setAttribute('aria-label', ['保存到博客', label].filter(Boolean).join(' · '))
-    if (this.app.workspace.activeLeaf === this.leaf)
+    if (this.app.workspace.getActiveViewOfType(RemoteNote) === this)
       this.plugin.statusEl?.setText(label || '')
   }
 
@@ -503,7 +505,7 @@ class RemoteNote extends MarkdownView {
           return
         if (d.text !== reviewed.text || d.file !== reviewed.file || d.pending !== reviewed.pending) {
           void new Notice('编辑稿或提交状态已有变化，请重新核对。')
-          return this.compare()
+          return void this.compare()
         }
         void this.plugin.updateTreeFile(this.siteId, d.file, remote)
         d.reconcile(remote, keep)

@@ -10,6 +10,8 @@ const os = require('node:os')
 const path = require('node:path')
 const process = require('node:process')
 const { test } = require('node:test')
+
+globalThis.window = globalThis
 const { createTransport } = require('../src/transport.ts')
 
 // Node loads additional trusted certificates only at process startup.
@@ -57,7 +59,7 @@ else {
   for (const kind of ['http', 'https', 'socks5']) {
     test(`${kind} proxy carries requests for directory, save, upload and download`, async (t) => {
       const fixture = await network(t, kind, certs)
-      const client = fixture.client()
+      const client = await fixture.client()
       const directory = '/api/sync/files'
       const picture = '/api/sync/attachments/picture.png'
       const bytes = Buffer.from([0, 128, 255, 9])
@@ -91,12 +93,12 @@ else {
       assert.ok(fixture.targets.length > 0)
       assert.ok(fixture.targets.every(host => host === 'blog.invalid'))
 
-      const rejected = fixture.client({ proxyPassword: 'wrong' })
+      const rejected = await fixture.client({ proxyPassword: 'wrong' })
       await assert.rejects(rejected.request(directory), { code: 'PROXY_AUTH' })
       assert.equal(fixture.requests.length, 4)
-      assert.equal((await fixture.client({ token: 'wrong' }).request(directory)).status, 401)
+      assert.equal((await (await fixture.client({ token: 'wrong' })).request(directory)).status, 401)
 
-      const badCert = fixture.client({ siteUrl: fixture.siteUrl.replace('blog.invalid', 'wrong.invalid') })
+      const badCert = await fixture.client({ siteUrl: fixture.siteUrl.replace('blog.invalid', 'wrong.invalid') })
       await assert.rejects(badCert.request(directory), { code: 'TLS_CERTIFICATE' })
       await assert.rejects(client.request('/redirect'), { code: 'UNSAFE_REDIRECT' })
       await assert.rejects(client.request('/redirect', { method: 'PUT', json: {} }), { code: 'UNSAFE_REDIRECT' })
@@ -108,7 +110,7 @@ else {
       await fixture.stopProxy()
       const count = fixture.requests.length
       // This separate URL is directly reachable on loopback. A fail-open fallback would write to it.
-      const reachable = fixture.client({ siteUrl: fixture.siteUrl.replace('blog.invalid', '127.0.0.1') })
+      const reachable = await fixture.client({ siteUrl: fixture.siteUrl.replace('blog.invalid', '127.0.0.1') })
       await assert.rejects(reachable.request(`${directory}/7`, lostReceipt), { code: 'CONNECTION_FAILED' })
       await assert.rejects(client.request(directory), { code: 'CONNECTION_FAILED' })
       assert.equal(fixture.requests.length, count)
@@ -120,7 +122,7 @@ else {
     await fixture.stopProxy()
     for (const proxyUrl of [undefined, '']) {
       const siteUrl = fixture.siteUrl.replace('blog.invalid', '127.0.0.1')
-      const client = fixture.client({ siteUrl, proxyUrl })
+      const client = await fixture.client({ siteUrl, proxyUrl })
       assert.deepEqual((await client.request('/api/sync/files')).data, { files: [] })
     }
     assert.equal(fixture.requests.length, 2)
@@ -132,7 +134,7 @@ else {
     const fixture = await network(t, 'https', certs)
     // The certificate has a SAN for 127.0.0.1, but none for ::ffff:127.0.0.1.
     const proxyUrl = fixture.proxyUrl.replace('127.0.0.1', '[::ffff:127.0.0.1]')
-    await assert.rejects(fixture.client({ proxyUrl }).request('/api/sync/files'), { code: 'TLS_CERTIFICATE' })
+    await assert.rejects((await fixture.client({ proxyUrl })).request('/api/sync/files'), { code: 'TLS_CERTIFICATE' })
     assert.deepEqual(fixture.targets, [])
     assert.deepEqual(fixture.requests, [])
   })
@@ -253,8 +255,8 @@ async function network(t, kind, certs) {
     stopProxy,
     requests,
     targets,
-    client(overrides) {
-      const client = createTransport({
+    async client(overrides) {
+      const client = await createTransport({
         siteUrl,
         proxyUrl,
         token: 'site-token',

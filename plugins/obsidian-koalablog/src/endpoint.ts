@@ -3,14 +3,16 @@ export function failure(code: string, message: string) {
 }
 
 export function endpoint(value: string, protocols: string[], label: string) {
-  let url
+  const invalid = () => failure('INVALID_CONFIGURATION', `${label}地址无效，请单独配置凭据。`)
+  let url: URL
   try {
     url = new URL(value)
   }
-  catch {}
+  catch {
+    throw invalid()
+  }
   if (
-    !url
-    || !protocols.includes(url.protocol)
+    !protocols.includes(url.protocol)
     || !url.hostname
     || url.username
     || url.password
@@ -18,7 +20,7 @@ export function endpoint(value: string, protocols: string[], label: string) {
     || url.search
     || url.hash
   ) {
-    throw failure('INVALID_CONFIGURATION', `${label}地址无效，请单独配置凭据。`)
+    throw invalid()
   }
   return url
 }
