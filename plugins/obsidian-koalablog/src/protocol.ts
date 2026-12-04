@@ -1,5 +1,5 @@
 import { unflatten } from 'devalue'
-import { z } from 'zod'
+import * as z from 'zod/mini'
 
 export interface RequestOptions {
   method?: 'GET' | 'HEAD' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
@@ -13,20 +13,20 @@ export interface RequestOptions {
 export type Request = (route: string, options?: RequestOptions) => Promise<{ status: number, data: unknown, contentType?: string }>
 
 export const metadata = z.object({
-  id: z.number().int().positive(),
-  path: z.string().startsWith('/'),
+  id: z.int().check(z.positive()),
+  path: z.string().check(z.startsWith('/')),
   renderer: z.enum(['markdown', 'svelte']),
-  revision: z.number().int().positive(),
-  private: z.boolean().optional(),
+  revision: z.int().check(z.positive()),
+  private: z.optional(z.boolean()),
 })
-export const article = metadata.extend({ content: z.string() })
+export const article = z.extend(metadata, { content: z.string() })
 const entry = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('directory'), path: z.string().endsWith('/') }),
-  metadata.extend({ kind: z.literal('file') }),
+  z.object({ kind: z.literal('directory'), path: z.string().check(z.endsWith('/')) }),
+  z.extend(metadata, { kind: z.literal('file') }),
 ])
-export const directory = z.object({ entries: z.array(entry), nextCursor: z.string().nullable() })
-export const movedFiles = z.object({ files: metadata.array() })
-export const handshake = z.object({ protocolVersion: z.literal(1), siteId: z.string().min(1), capabilities: z.string().array() })
+export const directory = z.object({ entries: z.array(entry), nextCursor: z.nullable(z.string()) })
+export const movedFiles = z.object({ files: z.array(metadata) })
+export const handshake = z.object({ protocolVersion: z.literal(1), siteId: z.string().check(z.minLength(1)), capabilities: z.array(z.string()) })
 export type FileMetadata = z.infer<typeof metadata>
 export type Article = z.infer<typeof article>
 export type Entry = z.infer<typeof entry>
