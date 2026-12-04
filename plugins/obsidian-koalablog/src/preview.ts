@@ -107,9 +107,9 @@ function installPreview(view: RemoteNote) {
     eq(other: ResourcePreview) { return this.html === other.html && this.block === other.block }
     ignoreEvent(event: Event) { return Boolean((event.target as Element | null)?.closest?.('a, button')) }
     toDOM(cm: EditorView) {
-      const el = cm.dom.doc.createDocumentFragment().createEl(this.block ? 'div' : 'span', { cls: this.block ? 'markdown-rendered koala-resource' : 'koala-resource' })
+      const el = createEl(this.block ? 'div' : 'span', { cls: this.block ? 'markdown-rendered koala-resource' : 'koala-resource' })
       paint(el, this.html)
-      return el
+      return cm.dom.doc.adoptNode(el)
     }
   }
 
