@@ -5,6 +5,7 @@ import { authInterceptor } from './lib/auth'
 import { SQLiteBlobStorage } from './lib/blob-storage'
 // #endif
 import { globalConfig } from './lib/kv'
+import { obsidianCors } from './lib/sync/obsidian-cors'
 
 const AUTH_REQUIRED_SITE = [
   '/dashboard',
@@ -26,7 +27,7 @@ function checkOrigin(ctx: Parameters<Parameters<typeof defineMiddleware>[0]>[0])
   }
 }
 
-export const onRequest = defineMiddleware(async (ctx, next) => {
+export const onRequest = defineMiddleware((ctx, next) => obsidianCors(ctx.request, ctx.url.pathname, async () => {
   const env = ctx.locals.runtime?.env || {}
   const pathname = ctx.url.pathname
   const config = await globalConfig(env)
@@ -81,4 +82,4 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   }
 
   return next()
-})
+}))

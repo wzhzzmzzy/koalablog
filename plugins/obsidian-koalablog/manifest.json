@@ -1,9 +1,9 @@
 {
   "id": "koalablog",
   "name": "Koalablog",
-  "version": "0.1.12",
+  "version": "0.2.0",
   "minAppVersion": "1.15.1",
-  "description": "在 Obsidian 中编辑远端 Koalablog 文章。",
+  "description": "Browse, edit, and save articles on your own Koalablog site.",
   "author": "Koalablog",
-  "isDesktopOnly": true
+  "isDesktopOnly": false
 }

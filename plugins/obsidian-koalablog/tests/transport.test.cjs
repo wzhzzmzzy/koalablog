@@ -67,9 +67,9 @@ else {
         json: { baseRevision: 1, content: '更改' },
         siteId: 'expected-site',
       })
-      await client.request(picture, { method: 'PUT', body: bytes, contentType: 'image/png' })
+      await client.request(picture, { method: 'PUT', body: Uint8Array.from(bytes).buffer, contentType: 'image/png' })
       const read = await client.request(picture, { responseType: 'bytes' })
-      assert.deepEqual(read.data, bytes)
+      assert.deepEqual(read.data, new Uint8Array(bytes))
       assert.equal(read.contentType, 'image/png')
       assert.deepEqual(
         fixture.requests.map(({ method, url }) => [method, url]),
@@ -261,7 +261,7 @@ async function network(t, kind, certs) {
         proxyUsername: 'proxy-user',
         proxyPassword: 'proxy-pass',
         ...overrides,
-      })
+      }, true)
       clients.push(client)
       return client
     },

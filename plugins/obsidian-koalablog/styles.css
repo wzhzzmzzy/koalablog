@@ -55,3 +55,5 @@
 .koala-reading { max-width: var(--file-line-width); margin: 0 auto; padding: var(--file-margins); user-select: text; }
 .koala-image img { max-width: 100%; height: auto; vertical-align: middle; }
 .koala-tree .koala-drop-target { outline: 1px solid var(--interactive-accent); outline-offset: -1px; }
+
+.koala-entry-menu { margin-inline-start: auto; flex-shrink: 0; }

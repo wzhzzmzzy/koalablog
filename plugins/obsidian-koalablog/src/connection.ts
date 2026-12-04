@@ -1,6 +1,7 @@
 import type { App } from 'obsidian'
 import type { RequestOptions } from './protocol'
 import type { Config } from './settings'
+import { mobileConsentKey, proxyBinding } from './device-network'
 import { directory, handshake, readArticle, readMetadata, record, responseError } from './protocol'
 import { createTransport } from './transport'
 
@@ -8,15 +9,18 @@ class SiteMismatch extends Error {
   readonly code = 'SITE_MISMATCH'
 }
 
-export async function connect(app: App, config: Config) {
+export async function connect(app: App, config: Config, desktop: boolean, allowMobileNetwork = false) {
   if (!config.siteUrl || !config.tokenSecret)
     throw new Error('请先在 Koalablog 插件设置中连接站点。')
+  if (!desktop && config.proxyUrl && !allowMobileNetwork && app.loadLocalStorage(mobileConsentKey) !== proxyBinding(config))
+    throw new Error('此站点配置了桌面代理，请在插件设置中确认此设备使用本机网络。')
+  const proxyUrl = desktop ? config.proxyUrl : ''
   const secrets = app.secretStorage
   const token = secrets?.getSecret(config.tokenSecret)
-  const proxyPassword = config.proxyUrl && config.proxySecret && secrets?.getSecret(config.proxySecret)
-  if (!token || (config.proxyUrl && config.proxySecret && !proxyPassword))
+  const proxyPassword = proxyUrl && config.proxySecret && secrets?.getSecret(config.proxySecret)
+  if (!token || (proxyUrl && config.proxySecret && !proxyPassword))
     throw new Error('找不到指定的密钥，请检查 Obsidian 密钥库。')
-  const client = createTransport({ ...config, token, proxyPassword: proxyPassword || undefined })
+  const client = createTransport({ ...config, proxyUrl, token, proxyPassword: proxyPassword || undefined }, desktop)
   try {
     const { status, data } = await client.request('/api/sync/site')
     if (status !== 200)

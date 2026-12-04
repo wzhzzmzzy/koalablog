@@ -1,32 +1,7 @@
+import type { desktopProxy } from './desktop-proxy'
 import type { Request } from './protocol'
-import { Buffer } from 'node:buffer'
-import { Agent, ProxyAgent } from 'undici'
+import { endpoint, failure } from './endpoint'
 import { code, message, record } from './protocol'
-
-function failure(code: string, message: string) {
-  return Object.assign(new Error(message), { code })
-}
-
-function endpoint(value: string, protocols: string[], label: string) {
-  let url
-  try {
-    url = new URL(value)
-  }
-  catch {}
-  if (
-    !url
-    || !protocols.includes(url.protocol)
-    || !url.hostname
-    || url.username
-    || url.password
-    || (url.pathname && url.pathname !== '/')
-    || url.search
-    || url.hash
-  ) {
-    throw failure('INVALID_CONFIGURATION', `${label}地址无效，请单独配置凭据。`)
-  }
-  return url
-}
 
 function connectionError(error: unknown, usingProxy: boolean) {
   const cause = record(error).cause || error
@@ -37,40 +12,24 @@ function connectionError(error: unknown, usingProxy: boolean) {
   return failure('CONNECTION_FAILED', usingProxy ? '无法通过指定代理连接站点。' : '无法连接博客站点。')
 }
 
-function connectionAgent(proxyUrl: string, proxyUsername: string, proxyPassword: string) {
-  if (!proxyUrl)
-    return new Agent()
-  const proxy = endpoint(proxyUrl, ['http:', 'https:', 'socks5:', 'socks5h:'], '代理')
-  if (proxyPassword && !proxyUsername)
-    throw failure('INVALID_CONFIGURATION', '请填写代理用户名。')
-  // Undici sends the destination hostname in the SOCKS5 CONNECT handshake.
-  if (proxy.protocol === 'socks5h:')
-    proxy.protocol = 'socks5:'
-  const options: ProxyAgent.Options & { username?: string, password?: string } = { uri: proxy.href }
-  if (proxyUsername) {
-    if (proxy.protocol === 'socks5:') {
-      options.username = proxyUsername
-      options.password = proxyPassword
-    }
-    else {
-      options.token = `Basic ${Buffer.from(`${proxyUsername}:${proxyPassword}`).toString('base64')}`
-    }
-  }
-  return new ProxyAgent(options)
-}
-
 function createTransport({
   siteUrl,
   proxyUrl = '',
   token,
   proxyUsername = '',
   proxyPassword = '',
-}: { siteUrl: string, proxyUrl?: string, token: string, proxyUsername?: string, proxyPassword?: string }) {
+}: { siteUrl: string, proxyUrl?: string, token: string, proxyUsername?: string, proxyPassword?: string }, desktop: boolean) {
   const site = endpoint(siteUrl, ['https:'], '站点')
   if (!token || /[\r\n]/.test(token))
     throw failure('INVALID_CONFIGURATION', '缺少有效的站点令牌。')
-  const agent = connectionAgent(proxyUrl, proxyUsername, proxyPassword)
-  const lifetime = new AbortController()
+  if (proxyUrl && !desktop)
+    throw failure('INVALID_CONFIGURATION', '本设备无法使用桌面代理，请在设置中确认使用本机网络。')
+  const agent = proxyUrl
+    // eslint-disable-next-line ts/no-require-imports -- Obsidian Mobile cannot initialize Node modules.
+    ? (require('./desktop-proxy') as { desktopProxy: typeof desktopProxy }).desktopProxy(proxyUrl, proxyUsername, proxyPassword)
+    : undefined
+  let closed = false
+  const active = new Set<AbortController>()
 
   const request: Request = async (
     path,
@@ -88,40 +47,58 @@ function createTransport({
     }
     if (contentType)
       headers['content-type'] = contentType
-    const timeout = AbortSignal.timeout(30000)
-    const signals = [lifetime.signal, timeout]
-    if (signal)
-      signals.push(signal)
-    const combined = AbortSignal.any(signals)
+    if (closed || signal?.aborted)
+      throw failure('ABORTED', '请求已取消。')
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      abort()
+    }, 30000)
+    active.add(controller)
+    signal?.addEventListener('abort', abort, { once: true })
     try {
       for (let redirects = 0; ; redirects++) {
         if (target.origin !== site.origin || target.username || target.password)
           throw failure('UNSAFE_REDIRECT', '已阻止跨站跳转。')
-        const response = await agent.request({
-          origin: site.origin,
-          path: target.pathname + target.search,
-          method,
-          headers,
-          body,
-          signal: combined,
-          idempotent: false,
-        })
-        if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
-          response.body.on('error', () => {})
-          response.body.destroy()
-          if (!['GET', 'HEAD'].includes(method) || typeof response.headers.location !== 'string' || redirects >= 3)
-            throw failure('UNSAFE_REDIRECT', '站点请求被重定向，未重新提交。')
-          target = new URL(response.headers.location, target)
-          continue
+        let status: number
+        let bytes: ArrayBuffer
+        let mime: string
+        if (agent) {
+          const response = await agent.request({
+            origin: site.origin,
+            path: target.pathname + target.search,
+            method,
+            headers,
+            body: body instanceof ArrayBuffer ? new Uint8Array(body) : body,
+            signal: controller.signal,
+            idempotent: false,
+          })
+          status = response.statusCode
+          if ([301, 302, 303, 307, 308].includes(status)) {
+            response.body.on('error', () => {})
+            response.body.destroy()
+            if (!['GET', 'HEAD'].includes(method) || typeof response.headers.location !== 'string' || redirects >= 3)
+              throw failure('UNSAFE_REDIRECT', '站点请求被重定向，未重新提交。')
+            target = new URL(response.headers.location, target)
+            continue
+          }
+          mime = String(response.headers['content-type'] ?? '')
+          bytes = await response.body.arrayBuffer()
         }
-        const status = response.statusCode
-        const bytes = Buffer.from(await response.body.arrayBuffer())
+        else {
+          const response = await fetch(target, { method, headers, body, signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'no-store' })
+          status = response.status
+          mime = response.headers.get('content-type') || ''
+          bytes = await response.arrayBuffer()
+        }
         if (responseType === 'bytes' && status < 400)
-          return { status, data: bytes, contentType: String(response.headers['content-type'] ?? '') }
+          return { status, data: new Uint8Array(bytes), contentType: mime }
         let data: unknown = null
-        if (bytes.length) {
+        if (bytes.byteLength) {
           try {
-            data = JSON.parse(bytes.toString('utf8'))
+            data = JSON.parse(new TextDecoder().decode(bytes))
           }
           catch {
             if (status < 400)
@@ -132,8 +109,8 @@ function createTransport({
       }
     }
     catch (error) {
-      if (combined.aborted) {
-        throw timeout.aborted
+      if (controller.signal.aborted) {
+        throw timedOut
           ? failure('TIMEOUT', '请求超时，写入结果待确认。')
           : failure('ABORTED', '请求已取消。')
       }
@@ -141,13 +118,19 @@ function createTransport({
         throw error
       throw connectionError(error, Boolean(proxyUrl))
     }
+    finally {
+      clearTimeout(timer)
+      active.delete(controller)
+      signal?.removeEventListener('abort', abort)
+    }
   }
 
   return {
     request,
     close() {
-      lifetime.abort()
-      return agent.destroy()
+      closed = true
+      for (const controller of active) controller.abort()
+      return agent?.destroy()
     },
   }
 }

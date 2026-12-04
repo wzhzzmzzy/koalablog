@@ -2,8 +2,7 @@ import type { PaneType, WorkspaceLeaf } from 'obsidian'
 import type { CreationTemplateV2 } from '../../../src/lib/files/types'
 import type Koalablog from './main'
 import type { Entry, FileMetadata } from './protocol'
-import { Buffer } from 'node:buffer'
-import { ItemView, Menu, Modal, Notice, setIcon } from 'obsidian'
+import { ItemView, Menu, Modal, Notice, Platform, setIcon } from 'obsidian'
 import { parseAbsolutePathPrefix } from '../../../src/lib/files/path'
 import { RemoteNote } from './note'
 
@@ -37,8 +36,19 @@ function spin(icon: HTMLElement, loading: boolean) {
 }
 
 // SQLite orders directories first, then paths by UTF-8 bytes.
+const utf8 = new TextEncoder()
+
 function comparePaths(a: string, b: string) {
-  return Number(b.endsWith('/')) - Number(a.endsWith('/')) || Buffer.compare(Buffer.from(a), Buffer.from(b))
+  const kind = Number(b.endsWith('/')) - Number(a.endsWith('/'))
+  if (kind)
+    return kind
+  const left = utf8.encode(a)
+  const right = utf8.encode(b)
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    if (left[i] !== right[i])
+      return left[i] - right[i]
+  }
+  return left.length - right.length
 }
 
 class FileTree extends ItemView {
@@ -336,7 +346,7 @@ class FileTree extends ItemView {
       }
     }
     const siteId = this.siteId
-    row.draggable = true
+    row.draggable = Platform.isDesktopApp
     row.ondragstart = (event) => {
       if (row.querySelector('[contenteditable=true], [contenteditable=plaintext-only]'))
         return event.preventDefault()
@@ -359,11 +369,9 @@ class FileTree extends ItemView {
         old.tabIndex = -1
       row.tabIndex = 0
     }
-    if (!directory && entry.renderer === 'svelte') {
-      row.onclick = () => void this.plugin.openExternal(articleUrl(this.plugin.config.siteUrl, entry, true))
-      return item
-    }
     const open = (destination?: PaneType) => {
+      if (entry.kind === 'file' && entry.renderer === 'svelte')
+        return this.plugin.openExternal(articleUrl(this.plugin.config.siteUrl, entry, true))
       if (!directory)
         void this.plugin.openFile(siteId, entry.id, destination, true).catch(error => void new Notice(message(error)))
     }
@@ -401,8 +409,9 @@ class FileTree extends ItemView {
         toggle()
       else void open()
     }
-    row.oncontextmenu = (event) => {
+    const showMenu = (event: MouseEvent) => {
       event.preventDefault()
+      event.stopPropagation()
       if (load !== this.loadId)
         return
       row.focus()
@@ -420,16 +429,29 @@ class FileTree extends ItemView {
       if (directory) {
         add('在此新建文章', 'edit', () => this.create(entry.path))
       }
+      else if (entry.renderer === 'svelte') {
+        add('打开网页编辑器', 'external-link', () => open())
+      }
       else {
         add('打开', 'file', () => open())
         add('在新标签页中打开', 'file-plus', () => open('tab'))
-        add('在新标签组中打开', 'separator-vertical', () => open('split'))
-        add('在新窗口中打开', 'external-link', () => open('window'))
+        if (Platform.isDesktopApp)
+          add('在新标签组中打开', 'separator-vertical', () => open('split'))
+        if (Platform.isDesktopApp)
+          add('在新窗口中打开', 'external-link', () => open('window'))
         menu.addSeparator()
         add('重命名', 'pencil', () => this.renameInTree(row, entry))
         add('删除', 'trash-2', () => this.confirmTrash(siteId, { ...entry }))
       }
+      if (!Platform.isDesktopApp)
+        add('移动到目录', 'folder-input', () => this.chooseDestination(siteId, { ...entry }))
       menu.showAtMouseEvent(event)
+    }
+    row.oncontextmenu = showMenu
+    if (!Platform.isDesktopApp) {
+      const more = row.createEl('button', { cls: 'clickable-icon koala-entry-menu', attr: { 'aria-label': '更多操作' } })
+      setIcon(more, 'ellipsis')
+      more.onclick = showMenu
     }
     return item
   }
@@ -442,6 +464,38 @@ class FileTree extends ItemView {
         row.setAttribute('aria-description', '未保存')
       else row.removeAttribute('aria-description')
     }
+  }
+
+  chooseDestination(siteId: string, entry: Entry) {
+    const modal = new Modal(this.app)
+    modal.setTitle('移动到目录')
+    modal.contentEl.createEl('p', { text: entry.path })
+    const form = modal.contentEl.createEl('form')
+    const input = form.createEl('input', { type: 'text', placeholder: '/文章/', attr: { 'aria-label': '目标目录' } })
+    input.value = directoryOf(entry.path.replace(/\/$/, ''))
+    form.createEl('button', { cls: 'mod-cta', text: '移动', type: 'submit' })
+    form.onsubmit = async (event) => {
+      event.preventDefault()
+      const prefix = parseAbsolutePathPrefix(input.value)
+      if (!prefix.ok || !input.value.trim().startsWith('/'))
+        return void new Notice('请填写以 / 开头的目录路径。')
+      const to = prefix.value + nameOf(entry.path)
+      if (entry.kind === 'directory' && prefix.value.startsWith(entry.path))
+        return void new Notice('不能移动到目录自身或其子目录。')
+      modal.close()
+      if (to === entry.path.replace(/\/$/, ''))
+        return
+      try {
+        if (entry.kind === 'directory')
+          await this.plugin.moveDirectory(siteId, entry.path, `${to}/`)
+        else await this.plugin.renameFile(siteId, entry, to)
+      }
+      catch (error) {
+        void new Notice(message(error))
+      }
+    }
+    modal.open()
+    input.focus()
   }
 
   confirmTrash(siteId: string, entry: FileMetadata) {

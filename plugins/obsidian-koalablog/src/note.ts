@@ -313,7 +313,7 @@ class RemoteNote extends MarkdownView {
     const label = d ? [d.file.private ? '私密' : '公开 · 保存后读者可见', status, this.message].filter(Boolean).join(' · ') : this.message
     this.saveEl.setAttribute('aria-label', ['保存到博客', label].filter(Boolean).join(' · '))
     if (this.app.workspace.activeLeaf === this.leaf)
-      this.plugin.statusEl.setText(label || '')
+      this.plugin.statusEl?.setText(label || '')
   }
 
   async submit(newPath?: string): Promise<boolean> {
@@ -443,6 +443,7 @@ class RemoteNote extends MarkdownView {
   onPaneMenu(menu: Menu, source: string) {
     super.onPaneMenu(menu, source)
     for (const [title, icon, action] of [
+      ['保存到博客', 'save', () => { void this.submit() }],
       ['对照远端', 'columns-2', () => this.compare()],
       ['插入私密附件', 'paperclip', () => this.attachments.insert()],
       ['查看附件', 'image', () => this.attachments.show()],

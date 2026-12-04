@@ -30,6 +30,8 @@ export default defineConfig({
     inlineStylesheets: 'auto',
   },
   vite: {
+    // Let the sync middleware answer WebView preflights during local development.
+    server: { cors: { preflightContinue: true } },
     plugins: [tailwindcss(), PreprocessorDirectives()],
     worker: {
       format: 'es',
