@@ -55,7 +55,7 @@ else {
     cert: fs.readFileSync(process.env.NODE_EXTRA_CA_CERTS),
   }
   for (const kind of ['http', 'https', 'socks5']) {
-    test(`${kind} proxy is mandatory for directory, save, upload and download`, async (t) => {
+    test(`${kind} proxy carries requests for directory, save, upload and download`, async (t) => {
       const fixture = await network(t, kind, certs)
       const client = fixture.client()
       const directory = '/api/sync/files'
@@ -114,6 +114,19 @@ else {
       assert.equal(fixture.requests.length, count)
     })
   }
+
+  test('connects directly when the proxy is omitted or cleared', async (t) => {
+    const fixture = await network(t, 'http', certs)
+    await fixture.stopProxy()
+    for (const proxyUrl of [undefined, '']) {
+      const siteUrl = fixture.siteUrl.replace('blog.invalid', '127.0.0.1')
+      const client = fixture.client({ siteUrl, proxyUrl })
+      assert.deepEqual((await client.request('/api/sync/files')).data, { files: [] })
+    }
+    assert.equal(fixture.requests.length, 2)
+    assert.deepEqual(fixture.targets, [])
+    assert.ok(fixture.requests.every(req => !req.headers['proxy-authorization']))
+  })
 
   test('HTTPS proxy certificate is validated before a tunnel opens', async (t) => {
     const fixture = await network(t, 'https', certs)

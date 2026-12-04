@@ -92,7 +92,7 @@ function installAttachments(view: RemoteNote, notify: (text: string) => void) {
     const list = modal.contentEl.createDiv()
     modal.contentEl.createEl('p', {
       text: paths.size
-        ? '选择附件后通过站点代理读取。其他嵌入保留原文。'
+        ? '选择附件后通过博客连接读取。其他嵌入保留原文。'
         : '这篇文章没有可查看的本站附件链接。Wiki 嵌入和外站资源保留原文。',
     })
     const preview = modal.contentEl.createDiv()

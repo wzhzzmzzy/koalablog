@@ -1,5 +1,7 @@
 import type { AstroIntegration } from 'astro'
 import { execFileSync } from 'node:child_process'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import cloudflare from '@astrojs/cloudflare'
@@ -38,7 +40,6 @@ export default defineConfig({
     },
     build: {
       assetsInlineLimit: 10240,
-      sourcemap: true,
     },
   },
   integrations: [
@@ -49,6 +50,28 @@ export default defineConfig({
           if (command === 'build' || command === 'dev') {
             const script = fileURLToPath(new URL('./plugins/obsidian-koalablog/build.cjs', import.meta.url))
             execFileSync(process.execPath, [script], { stdio: 'inherit' })
+          }
+        },
+      },
+    } satisfies AstroIntegration,
+    process.env.CF_PAGES && {
+      name: 'portable-worker-paths',
+      hooks: {
+        'astro:build:done': async ({ dir }) => {
+          // Astro writes local component IDs into both SSR modules and its final manifest.
+          const worker = fileURLToPath(new URL('_worker.js/', dir))
+          const rootURL = new URL('./', import.meta.url)
+          const root = fileURLToPath(rootURL)
+          for (const file of await readdir(worker, { recursive: true })) {
+            if (!/\.m?js$/.test(file))
+              continue
+            const path = join(worker, file)
+            const code = await readFile(path, 'utf8')
+            const portable = code.replaceAll(rootURL.href, 'file:///koalablog/')
+              .replaceAll(root.replaceAll('\\', '/'), '/koalablog/')
+              .replaceAll(JSON.stringify(root).slice(1, -1), '/koalablog/')
+            if (portable !== code)
+              await writeFile(path, portable)
           }
         },
       },

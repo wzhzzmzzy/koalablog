@@ -11,18 +11,13 @@ enabled = true
 
 [[kv_namespaces]]
 binding = 'KOALA'
-id = '<your-kv-id>'
-preview_id = '<your-kv-id>'
 
 [[d1_databases]]
 binding = "DB"
-database_name = "prod-koala"
-database_id = "<your-database-id>"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
 binding = "OSS"
-bucket_name = "koala"
 
 [vars]
 DATA_SOURCE = "d1"

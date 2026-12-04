@@ -16,10 +16,22 @@ build/
 
 # Environment files
 .env
-.env.local
-.env.development.local
-.env.test.local  
-.env.production.local
+.env.*
+.dev.vars
+.dev.vars.*
+.npmrc
+koala.config.json
+global-storage.json
+.jj/
+.codegraph/
+.scratch/
+.koala/
+.obsidian/
+.opencode/
+.omo/
+.hallmark/
+.playwright/
+.pnpm-store/
 
 # Development files
 .vscode/
@@ -88,7 +100,6 @@ out
 
 # Gatsby files
 .cache/
-public
 
 # Storybook build outputs
 .out

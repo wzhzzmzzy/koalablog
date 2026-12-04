@@ -13,8 +13,8 @@ export async function connect(app: App, config: Config) {
     throw new Error('请先在 Koalablog 插件设置中连接站点。')
   const secrets = app.secretStorage
   const token = secrets?.getSecret(config.tokenSecret)
-  const proxyPassword = config.proxySecret && secrets?.getSecret(config.proxySecret)
-  if (!token || (config.proxySecret && !proxyPassword))
+  const proxyPassword = config.proxyUrl && config.proxySecret && secrets?.getSecret(config.proxySecret)
+  if (!token || (config.proxyUrl && config.proxySecret && !proxyPassword))
     throw new Error('找不到指定的密钥，请检查 Obsidian 密钥库。')
   const client = createTransport({ ...config, token, proxyPassword: proxyPassword || undefined })
   try {

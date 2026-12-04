@@ -18,7 +18,12 @@ pnpm-debug.log*
 
 # environment variables
 .env
-.env.production
+.env.*
+.dev.vars
+.dev.vars.*
+.npmrc
+!.env.example
+!.dev.vars.example
 
 # macOS-specific files
 .DS_Store
@@ -32,9 +37,12 @@ local.db
 /playground/
 
 koala.config.json
+global-storage.json
 
 .omo/
 .opencode/
+/.koala/
+/.obsidian/
 /.mrules
 /.scratch/
 

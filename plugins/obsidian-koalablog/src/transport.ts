@@ -1,9 +1,7 @@
 import type { Request } from './protocol'
 import { Buffer } from 'node:buffer'
-import { ProxyAgent } from 'undici'
+import { Agent, ProxyAgent } from 'undici'
 import { code, message, record } from './protocol'
-
-const DEFAULT_PROXY_URL = 'http://127.0.0.1:8080'
 
 function failure(code: string, message: string) {
   return Object.assign(new Error(message), { code })
@@ -30,26 +28,19 @@ function endpoint(value: string, protocols: string[], label: string) {
   return url
 }
 
-function connectionError(error: unknown) {
+function connectionError(error: unknown, usingProxy: boolean) {
   const cause = record(error).cause || error
   if (code(error).startsWith('UND_ERR_SOCKS5_AUTH') || message(error).includes('Proxy response (407)'))
     return failure('PROXY_AUTH', '代理拒绝凭据，请检查代理用户名和密码。')
   if (/CERT|ISSUER|SELF_SIGNED|TLS_ALTNAME/.test(code(cause)))
     return failure('TLS_CERTIFICATE', '无法验证站点或代理的 TLS 证书。')
-  return failure('CONNECTION_FAILED', '无法通过指定代理连接站点。')
+  return failure('CONNECTION_FAILED', usingProxy ? '无法通过指定代理连接站点。' : '无法连接博客站点。')
 }
 
-function createTransport({
-  siteUrl,
-  proxyUrl = DEFAULT_PROXY_URL,
-  token,
-  proxyUsername = '',
-  proxyPassword = '',
-}: { siteUrl: string, proxyUrl?: string, token: string, proxyUsername?: string, proxyPassword?: string }) {
-  const site = endpoint(siteUrl, ['https:'], '站点')
+function connectionAgent(proxyUrl: string, proxyUsername: string, proxyPassword: string) {
+  if (!proxyUrl)
+    return new Agent()
   const proxy = endpoint(proxyUrl, ['http:', 'https:', 'socks5:', 'socks5h:'], '代理')
-  if (!token || /[\r\n]/.test(token))
-    throw failure('INVALID_CONFIGURATION', '缺少有效的站点令牌。')
   if (proxyPassword && !proxyUsername)
     throw failure('INVALID_CONFIGURATION', '请填写代理用户名。')
   // Undici sends the destination hostname in the SOCKS5 CONNECT handshake.
@@ -65,7 +56,20 @@ function createTransport({
       options.token = `Basic ${Buffer.from(`${proxyUsername}:${proxyPassword}`).toString('base64')}`
     }
   }
-  const agent = new ProxyAgent(options)
+  return new ProxyAgent(options)
+}
+
+function createTransport({
+  siteUrl,
+  proxyUrl = '',
+  token,
+  proxyUsername = '',
+  proxyPassword = '',
+}: { siteUrl: string, proxyUrl?: string, token: string, proxyUsername?: string, proxyPassword?: string }) {
+  const site = endpoint(siteUrl, ['https:'], '站点')
+  if (!token || /[\r\n]/.test(token))
+    throw failure('INVALID_CONFIGURATION', '缺少有效的站点令牌。')
+  const agent = connectionAgent(proxyUrl, proxyUsername, proxyPassword)
   const lifetime = new AbortController()
 
   const request: Request = async (
@@ -135,7 +139,7 @@ function createTransport({
       }
       if (['UNSAFE_REDIRECT', 'INVALID_RESPONSE'].includes(code(error)))
         throw error
-      throw connectionError(error)
+      throw connectionError(error, Boolean(proxyUrl))
     }
   }
 
@@ -148,4 +152,4 @@ function createTransport({
   }
 }
 
-export { createTransport, DEFAULT_PROXY_URL }
+export { createTransport }

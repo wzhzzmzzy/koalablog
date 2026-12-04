@@ -11,7 +11,6 @@ FROM base AS dependencies
 # Copy package files
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY plugins/obsidian-koalablog/package.json ./plugins/obsidian-koalablog/package.json
-COPY .npmrc ./
 
 # Install all dependencies (including dev dependencies for build)
 RUN pnpm install --frozen-lockfile
@@ -34,7 +33,6 @@ RUN pnpm run sqlite:init && \
 # Stage 4: Production dependencies only
 FROM base AS production-deps
 COPY package.json pnpm-lock.yaml ./
-COPY .npmrc ./
 
 # Install only production dependencies
 RUN pnpm install --frozen-lockfile --prod

@@ -3,6 +3,10 @@
   "type": "module",
   "version": "0.0.1",
   "packageManager": "pnpm@10.14.0",
+  "files": [
+    "bin",
+    "scripts/koala"
+  ],
   "bin": {
     "koala": "./bin/koala.mjs"
   },
