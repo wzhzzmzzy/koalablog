@@ -1,7 +1,7 @@
 {
   "id": "koalablog",
   "name": "Koalablog",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "minAppVersion": "1.15.1",
   "description": "Browse, edit, and save articles on your own Koalablog site.",
   "author": "Koalablog",
