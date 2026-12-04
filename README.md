@@ -27,6 +27,8 @@ Ordinary HTTP requests do not initialize the Template Catalog or migrate legacy 
 
 ### 1. Cloudflare Pages Mode
 
+**For Agent** — Before deploying to Cloudflare, read the [KoalaBlog deployment and Obsidian setup guide](.agents/docs/cloudflare-obsidian-deployment.md).
+
 #### Prerequirments
 
 - Cloudflare Pages / KV / D1
