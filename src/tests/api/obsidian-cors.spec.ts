@@ -38,6 +38,17 @@ describe('obsidian WebView networking', () => {
     expect(response.headers.has('access-control-allow-origin')).toBe(false)
   })
 
+  it('keeps same-origin web sessions working on a localhost deployment', async () => {
+    const path = '/_actions/db.templates.read'
+    const request = new Request(`https://localhost${path}`, { method: 'POST', headers: {
+      Origin: 'https://localhost',
+      Cookie: 'session=test',
+    } })
+    const response = await obsidianCors(request, path, async () => new Response('web action'))
+    expect(await response.text()).toBe('web action')
+    expect(response.headers.has('access-control-allow-origin')).toBe(false)
+  })
+
   it('does not use a website login for cross-origin plugin actions', async () => {
     const path = '/_actions/db.templates.read'
     const request = new Request(site + path, { method: 'POST', headers: { Origin: ios, Cookie: 'session=test' } })
