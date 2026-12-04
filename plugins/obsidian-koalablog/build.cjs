@@ -16,6 +16,8 @@ async function main() {
     bundle: true,
     inject: ['./node-timers.mjs'],
     platform: 'node',
+    // Keep package-manager-specific module paths out of the embedded proxy bundle.
+    minify: true,
     format: 'cjs',
     target: 'node22',
     write: false,
