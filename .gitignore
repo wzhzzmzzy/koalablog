@@ -35,6 +35,8 @@ koala.config.json
 
 .omo/
 .opencode/
+/.mrules
+/.scratch/
 
 # Local design captures and review state
 .hallmark/

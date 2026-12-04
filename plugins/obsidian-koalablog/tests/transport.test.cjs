@@ -10,7 +10,7 @@ const os = require('node:os')
 const path = require('node:path')
 const process = require('node:process')
 const { test } = require('node:test')
-const { createTransport } = require('./src/transport.ts')
+const { createTransport } = require('../src/transport.ts')
 
 // Node loads additional trusted certificates only at process startup.
 if (process.argv[2] !== '--trusted-child') {
