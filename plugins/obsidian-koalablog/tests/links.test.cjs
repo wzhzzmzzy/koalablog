@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { articleUrl, decoded } = require('./src/urls.ts')
+const { articleUrl, decoded } = require('../src/urls.ts')
 
 test('文章名中的空格、百分号、问号和井号都是路径，编辑器以文件 ID 定位', () => {
   const site = 'https://example.invalid'

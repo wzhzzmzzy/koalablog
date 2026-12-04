@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const { Buffer } = require('node:buffer')
 const { test } = require('node:test')
-const { listAttachments, uploadAttachment } = require('./src/attachment-data.ts')
+const { listAttachments, uploadAttachment } = require('../src/attachment-data.ts')
 
 const site = 'https://blog.invalid'
 const root = '/api/sync/attachments/'

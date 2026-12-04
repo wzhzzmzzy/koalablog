@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { SiteFiles } = require('./src/connection.ts')
-const { RemoteDraft } = require('./src/draft.ts')
+const { SiteFiles } = require('../src/connection.ts')
+const { RemoteDraft } = require('../src/draft.ts')
 
 test('已打开的旧站标签不能借用新站连接写入，服务端更换站点标识也停止写入', async () => {
   let writes = 0

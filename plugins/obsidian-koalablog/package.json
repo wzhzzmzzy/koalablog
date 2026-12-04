@@ -4,9 +4,9 @@
   "private": true,
   "scripts": {
     "build": "node build.cjs",
-    "test": "node --import tsx --test *.test.cjs",
-    "test:transport": "node --import tsx --test transport.test.cjs",
-    "test:layout": "node desktop/layout.cjs",
+    "test": "node --import tsx --test tests/*.test.cjs",
+    "test:transport": "node --import tsx --test tests/transport.test.cjs",
+    "test:layout": "node tests/layout.cjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

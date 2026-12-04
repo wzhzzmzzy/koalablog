@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { EditorState } = require('@codemirror/state')
-const { RemoteDraft } = require('./src/draft.ts')
+const { RemoteDraft } = require('../src/draft.ts')
 
 const article = { id: 7, path: '/旧址', revision: 2, content: '已发布', private: false, renderer: 'markdown' }
 function ack(fields) {
