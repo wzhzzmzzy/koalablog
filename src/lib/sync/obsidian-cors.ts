@@ -23,7 +23,7 @@ export async function obsidianCors(request: Request, path: string, next: () => P
   if (!allowed)
     return next()
   const origin = request.headers.get('Origin') || ''
-  const fromPlugin = origins.has(origin)
+  const fromPlugin = origins.has(origin) && origin !== new URL(request.url).origin
   if (fromPlugin && request.method === 'OPTIONS') {
     const method = request.headers.get('Access-Control-Request-Method') || ''
     const headers = (request.headers.get('Access-Control-Request-Headers') || '').toLowerCase().split(',').map(h => h.trim()).filter(Boolean)
