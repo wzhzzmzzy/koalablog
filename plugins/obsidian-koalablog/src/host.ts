@@ -1,4 +1,4 @@
-// Obsidian 1.15.1 exposes these editor hooks at runtime. desktop/layout.cjs exercises them.
+// Obsidian 1.15.1 exposes these editor hooks at runtime. The test:layout script exercises them.
 import type { Extension, StateField, Text } from '@codemirror/state'
 import type { EditorSuggest, Workspace } from 'obsidian'
 import { StateField as Field } from '@codemirror/state'
