@@ -1,4 +1,3 @@
-import type { Buffer } from 'node:buffer'
 import { unflatten } from 'devalue'
 import { z } from 'zod'
 
@@ -6,7 +5,7 @@ export interface RequestOptions {
   method?: 'GET' | 'HEAD' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   siteId?: string
   json?: unknown
-  body?: Buffer | string
+  body?: ArrayBuffer | string
   responseType?: 'json' | 'bytes'
   contentType?: string
   signal?: AbortSignal

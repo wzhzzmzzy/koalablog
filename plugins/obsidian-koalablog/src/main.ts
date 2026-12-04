@@ -2,9 +2,9 @@ import type { PaneType, WorkspaceLeaf } from 'obsidian'
 import type { SharedDraft } from './note'
 import type { Candidate, FileMetadata } from './protocol'
 import type { Config } from './settings'
-import { shell } from 'electron'
-import { Notice, Plugin } from 'obsidian'
+import { Notice, Platform, Plugin } from 'obsidian'
 import { connect, SiteFiles } from './connection'
+import { mobileConsentKey, proxyBinding } from './device-network'
 import { prioritize } from './host'
 import { COMPARE, ComparisonView, NOTE, RemoteNote } from './note'
 import { code, metadata, movedFiles, readMetadata, record, responseError } from './protocol'
@@ -20,7 +20,7 @@ export default class Koalablog extends Plugin {
   readonly opening = new Map<string, Promise<WorkspaceLeaf>>()
   readonly deleting = new Set<string>()
   client?: ReturnType<typeof connect>
-  statusEl!: HTMLElement
+  statusEl?: HTMLElement
   linkSuggest!: BlogLinkSuggest
   moving: string | null = null
   unloading = false
@@ -31,8 +31,10 @@ export default class Koalablog extends Plugin {
 
   async onload() {
     this.config = { ...defaults, ...(await this.loadData()) }
-    this.statusEl = this.addStatusBarItem()
-    this.statusEl.setAttribute('role', 'status')
+    if (Platform.isDesktopApp) {
+      this.statusEl = this.addStatusBarItem()
+      this.statusEl.setAttribute('role', 'status')
+    }
     this.linkSuggest = new BlogLinkSuggest(this)
     this.registerEditorSuggest(this.linkSuggest)
     // Obsidian tries built-in providers first. This provider declines all Vault editors.
@@ -41,7 +43,7 @@ export default class Koalablog extends Plugin {
     this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => {
       if (leaf?.view instanceof RemoteNote)
         leaf.view.update()
-      else this.statusEl.empty()
+      else this.statusEl?.empty()
     }))
     this.registerView(TREE, leaf => new FileTree(leaf, this))
     this.registerView(NOTE, leaf => new RemoteNote(leaf, this))
@@ -52,7 +54,7 @@ export default class Koalablog extends Plugin {
 
   connection() {
     if (!this.client) {
-      const pending = connect(this.app, this.config)
+      const pending = connect(this.app, this.config, Platform.isDesktopApp)
       this.client = pending
       pending.catch(() => {
         if (this.client === pending)
@@ -62,10 +64,10 @@ export default class Koalablog extends Plugin {
     return this.client
   }
 
-  async configure(values: Config) {
+  async configure(values: Config, allowMobileNetwork: boolean) {
     const config = { ...values }
     config.siteId = ''
-    const client = await connect(this.app, config)
+    const client = await connect(this.app, config, Platform.isDesktopApp, allowMobileNetwork)
     const switching = this.config.siteId !== client.siteId || config.tokenSecret !== this.config.tokenSecret
     try {
       if (
@@ -77,6 +79,8 @@ export default class Koalablog extends Plugin {
       }
       config.siteId = client.siteId
       await this.saveData(config)
+      if (!Platform.isDesktopApp && config.proxyUrl && allowMobileNetwork)
+        this.app.saveLocalStorage(mobileConsentKey, proxyBinding(config))
     }
     catch (error) {
       await client.close()
@@ -96,7 +100,8 @@ export default class Koalablog extends Plugin {
   }
 
   openExternal(url: string) {
-    return shell.openExternal(url)
+    if (['https:', 'http:', 'mailto:'].includes(new URL(url).protocol))
+      window.open(url, '_blank', 'noopener')
   }
 
   markUnsaved(siteId: string, id: number, unsaved: boolean) {

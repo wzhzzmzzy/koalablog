@@ -13,9 +13,9 @@ test('两张同名图使用不同的私有路径，原始字节与文件名可�
     assert.match(route, /^\/api\/sync\/attachments\/obsidian\/[0-9a-f-]{36}\.png$/)
     assert.equal(method, 'PUT')
     assert.equal(contentType, file.type)
-    assert.deepEqual(body, Buffer.from([255, 0, 128]))
+    assert.deepEqual([...new Uint8Array(body)], [255, 0, 128])
     paths.push(route)
-    return { status: 201, data: { path: route.slice(root.length), size: body.length } }
+    return { status: 201, data: { path: route.slice(root.length), size: body.byteLength } }
   }
   const first = await uploadAttachment(request, file)
   const second = await uploadAttachment(request, file)
@@ -59,7 +59,7 @@ test('手动预览仅列出本站已知附件路径，外部链接与同名 Vaul
     [...listAttachments(markdown, site)],
     [
       [`${root}%E5%9B%BE.png`, '私有'],
-      ['/attachments/hello%20world.jpg', '公开原图'],
+      ['/api/oss/attachments_hello%20world.jpg', '公开原图'],
       ['/api/oss/attachments_pictures/cat.png', '公开'],
     ],
   )
