@@ -74,7 +74,7 @@ function installAttachments(view: RemoteNote, notify: (text: string) => void) {
     const paths = listAttachments(view.getViewData(), view.plugin.config.siteUrl)
     const modal = new Modal(view.app)
     openModal = modal
-    const win = view.contentEl.win as Window & typeof globalThis
+    const win = modal.contentEl.win as typeof window
     let pending: AbortController | null = null
     let objectUrl: string | null = null
     function clearPreview() {
@@ -109,8 +109,7 @@ function installAttachments(view: RemoteNote, notify: (text: string) => void) {
             return
           objectUrl = win.URL.createObjectURL(new win.Blob([data], { type }))
           preview.empty()
-          const image = preview.createEl('img', { attr: { alt: label, src: objectUrl } })
-          image.style.maxWidth = '100%'
+          preview.createEl('img', { cls: 'koala-attachment-image', attr: { alt: label, src: objectUrl } })
         }
         catch (error) {
           if (!controller.signal.aborted)

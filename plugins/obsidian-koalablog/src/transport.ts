@@ -1,4 +1,3 @@
-import type { desktopProxy } from './desktop-proxy'
 import type { Request } from './protocol'
 import { endpoint, failure } from './endpoint'
 import { code, message, record } from './protocol'
@@ -12,7 +11,7 @@ function connectionError(error: unknown, usingProxy: boolean) {
   return failure('CONNECTION_FAILED', usingProxy ? '无法通过指定代理连接站点。' : '无法连接博客站点。')
 }
 
-function createTransport({
+async function createTransport({
   siteUrl,
   proxyUrl = '',
   token,
@@ -25,8 +24,7 @@ function createTransport({
   if (proxyUrl && !desktop)
     throw failure('INVALID_CONFIGURATION', '本设备无法使用桌面代理，请在设置中确认使用本机网络。')
   const agent = proxyUrl
-    // eslint-disable-next-line ts/no-require-imports -- Obsidian Mobile cannot initialize Node modules.
-    ? (require('./desktop-proxy') as { desktopProxy: typeof desktopProxy }).desktopProxy(proxyUrl, proxyUsername, proxyPassword)
+    ? (await import('./desktop-proxy')).desktopProxy(proxyUrl, proxyUsername, proxyPassword)
     : undefined
   let closed = false
   const active = new Set<AbortController>()
@@ -52,7 +50,7 @@ function createTransport({
     const controller = new AbortController()
     const abort = () => controller.abort()
     let timedOut = false
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
       timedOut = true
       abort()
     }, 30000)
@@ -88,7 +86,8 @@ function createTransport({
           bytes = await response.body.arrayBuffer()
         }
         else {
-          const response = await fetch(target, { method, headers, body, signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'no-store' })
+          // requestUrl cannot disable redirects or abort a pending authenticated write.
+          const response = await window.fetch(target, { method, headers, body, signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'no-store' })
           status = response.status
           mime = response.headers.get('content-type') || ''
           bytes = await response.arrayBuffer()
@@ -119,7 +118,7 @@ function createTransport({
       throw connectionError(error, Boolean(proxyUrl))
     }
     finally {
-      clearTimeout(timer)
+      window.clearTimeout(timer)
       active.delete(controller)
       signal?.removeEventListener('abort', abort)
     }

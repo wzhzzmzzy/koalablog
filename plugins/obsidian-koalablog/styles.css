@@ -57,3 +57,5 @@
 .koala-tree .koala-drop-target { outline: 1px solid var(--interactive-accent); outline-offset: -1px; }
 
 .koala-entry-menu { margin-inline-start: auto; flex-shrink: 0; }
+
+.koala-attachment-image { max-width: 100%; }

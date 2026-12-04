@@ -2,6 +2,8 @@ const assert = require('node:assert/strict')
 const test = require('node:test')
 const { connect } = require('../src/connection.ts')
 const { proxyBinding } = require('../src/device-network.ts')
+
+globalThis.window = globalThis
 const { createTransport } = require('../src/transport.ts')
 
 test('mobile needs device consent for a synced desktop proxy and reads only its site token', async (t) => {
@@ -35,7 +37,7 @@ test('closing the system transport cancels an active write without retrying', as
   const fetch = t.mock.method(globalThis, 'fetch', (_url, { signal }) => new Promise((_, reject) => {
     signal.addEventListener('abort', () => reject(signal.reason), { once: true })
   }))
-  const client = createTransport({ siteUrl: 'https://example.invalid', token: 'test' }, false)
+  const client = await createTransport({ siteUrl: 'https://example.invalid', token: 'test' }, false)
   const write = client.request('/api/sync/files/1', { method: 'PUT', json: { content: 'test' } })
   client.close()
   await assert.rejects(write, { code: 'ABORTED' })

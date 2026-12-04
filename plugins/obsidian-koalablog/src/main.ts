@@ -30,7 +30,12 @@ export default class Koalablog extends Plugin {
   }
 
   async onload() {
-    this.config = { ...defaults, ...(await this.loadData()) }
+    const saved = record(await this.loadData())
+    this.config = { ...defaults }
+    for (const key of Object.keys(defaults) as (keyof Config)[]) {
+      if (typeof saved[key] === 'string')
+        this.config[key] = saved[key]
+    }
     if (Platform.isDesktopApp) {
       this.statusEl = this.addStatusBarItem()
       this.statusEl.setAttribute('role', 'status')
@@ -49,7 +54,7 @@ export default class Koalablog extends Plugin {
     this.registerView(NOTE, leaf => new RemoteNote(leaf, this))
     this.addSettingTab(new BlogSettings(this))
     this.addRibbonIcon('cloud', '打开 koalablog', () => this.showTree())
-    this.addCommand({ id: 'open-tree', name: '打开 koalablog 目录', callback: () => this.showTree() })
+    this.addCommand({ id: 'open-tree', name: '打开博客目录', callback: () => this.showTree() })
   }
 
   connection() {
@@ -135,7 +140,7 @@ export default class Koalablog extends Plugin {
   findNote(key: string) {
     return this.app.workspace.getLeavesOfType(NOTE).find((leaf) => {
       const { state } = leaf.getViewState()
-      return `${state?.siteId}/${state?.remoteId}` === key
+      return typeof state?.siteId === 'string' && typeof state.remoteId === 'number' && `${state.siteId}/${state.remoteId}` === key
     })
   }
 

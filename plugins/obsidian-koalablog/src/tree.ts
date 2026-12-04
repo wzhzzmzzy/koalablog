@@ -85,9 +85,9 @@ class FileTree extends ItemView {
       setIcon(button, icon)
       button.onclick = run
     }
-    action('edit', '新建文章', () => this.create('/'))
-    action('layout-template', '从模板新建', () => this.chooseTemplate())
-    action('refresh-cw', '刷新目录', () => this.refresh())
+    action('edit', '新建文章', () => void this.create('/'))
+    action('layout-template', '从模板新建', () => void this.chooseTemplate())
+    action('refresh-cw', '刷新目录', () => void this.refresh())
     this.dropOn(tools, () => '/')
     this.progress = this.contentEl.createDiv({
       cls: 'koala-tree-progress',
@@ -427,7 +427,7 @@ class FileTree extends ItemView {
             }),
         )
       if (directory) {
-        add('在此新建文章', 'edit', () => this.create(entry.path))
+        add('在此新建文章', 'edit', () => void this.create(entry.path))
       }
       else if (entry.renderer === 'svelte') {
         add('打开网页编辑器', 'external-link', () => open())

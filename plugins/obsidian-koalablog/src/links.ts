@@ -11,7 +11,7 @@ async function followLink(view: RemoteNote, raw: string | null | undefined, dest
     if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(raw)) {
       const url = new URL(raw, view.plugin.config.siteUrl)
       if (['https:', 'http:', 'mailto:'].includes(url.protocol))
-        await view.plugin.openExternal(url.href)
+        view.plugin.openExternal(url.href)
       return
     }
     const lookup = (path: string) => view.plugin.site.lookup(view.siteId, path)
@@ -38,7 +38,7 @@ async function followLink(view: RemoteNote, raw: string | null | undefined, dest
         file = await lookup(candidate)
       }
       if (file?.renderer === 'svelte' && blogPath) {
-        await view.plugin.openExternal(articleUrl(view.plugin.config.siteUrl, file, true))
+        view.plugin.openExternal(articleUrl(view.plugin.config.siteUrl, file, true))
         return
       }
       if (!file || file.renderer !== 'markdown')

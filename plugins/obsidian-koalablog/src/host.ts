@@ -36,7 +36,7 @@ export function adaptBlocks(live: Extension[], transform: (set: DecorationSet, d
   // Each editor owns its field. Preserve its native value and filter only what CodeMirror mounts.
   type BlockField = StateField<DecorationSet> & { provides: Extension }
   const blocks = live.find((ext): ext is BlockField => ext instanceof Field && 'provides' in ext
-    && Array.isArray(ext.provides) && ext.provides.some(p => p.facet === EditorView.decorations))
+    && Array.isArray(ext.provides) && ext.provides.some((p: unknown) => typeof p === 'object' && p !== null && 'facet' in p && p.facet === EditorView.decorations))
   if (blocks)
     blocks.provides = EditorView.decorations.compute([blocks, 'doc'], state => transform(state.field(blocks), state.doc))
   return Boolean(blocks)
