@@ -181,6 +181,12 @@ function installPreview(view: RemoteNote) {
   const mode = view.previewMode
   const reading = mode.containerEl.createDiv({ cls: 'koala-reading markdown-rendered' })
   mode.containerEl.addClass('koala-reading-container')
+  // Our sanitized reading view scrolls outside Obsidian's preview renderer.
+  if (view.app.mobileNavbar) {
+    view.registerDomEvent(mode.containerEl, 'scroll', () => {
+      view.app.mobileNavbar?.onScroll?.(mode.containerEl, mode.containerEl.scrollTop)
+    })
+  }
   let source = ''
   let rendered: string | undefined
   function render() {

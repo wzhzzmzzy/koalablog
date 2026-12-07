@@ -8,6 +8,7 @@ const path = require('node:path')
 const process = require('node:process')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium, expect } = require('@playwright/test')
+const { checkMobileLayout } = require('./mobile-layout.cjs')
 
 // Markers are visible text. Compare their actual glyph boxes, including the lines
 // immediately before and after each construct, in two equally wide active tabs.
@@ -95,6 +96,8 @@ async function checkResources(page) {
     ].join('\n')
     window.article = { id: 99, path: '/resources', content: source, renderer: 'markdown', revision: 1 }
     window.blogLeaf = await plugin.openFile('layout-test', 99, 'tab')
+    if (!window.blogLeaf.view.editor.hasFocus())
+      throw new Error('Opening an article should focus the desktop editor')
     window.blogLeaf.view.editor.setCursor({ line: 0, ch: 0 })
   })
   const area = page.locator('.workspace-leaf.mod-active .cm-content').first()
@@ -214,6 +217,8 @@ async function main() {
     if (failures.length)
       console.error(JSON.stringify(failures.slice(0, 20), null, 1))
     await checkResources(page)
+    await checkMobileLayout(page)
+    process.stdout.write('Verified mobile focus, keyboard insets and scrolling in Obsidian mobile emulation\n')
     assert.deepEqual(errors, [])
     assert.equal(failures.length, 0, 'native layout differences')
     process.stdout.write(`Matched native text positions and dimensions for ${Object.keys(cases).join(', ')}\n`)

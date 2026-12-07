@@ -5,6 +5,9 @@ import { StateField as Field } from '@codemirror/state'
 import { type DecorationSet, EditorView } from '@codemirror/view'
 
 declare module 'obsidian' {
+  interface App {
+    mobileNavbar?: { onScroll?: (scroller: HTMLElement, position: number) => void }
+  }
   interface MarkdownView {
     editMode: MarkdownSubView & {
       sourceMode: boolean

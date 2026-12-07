@@ -2,7 +2,7 @@ import type { ViewUpdate } from '@codemirror/view'
 import type { Menu, ViewStateResult, WorkspaceLeaf } from 'obsidian'
 import type Koalablog from './main'
 import type { Request } from './protocol'
-import { ItemView, MarkdownView, Modal, Notice, Scope, setIcon } from 'obsidian'
+import { ItemView, MarkdownView, Modal, Notice, Platform, Scope, setIcon } from 'obsidian'
 import { installAttachments } from './attachments'
 import { editorText, RemoteDraft } from './draft'
 import { followLink } from './links'
@@ -288,6 +288,9 @@ class RemoteNote extends MarkdownView {
     if (!this.saveEl)
       return
     const d = this.draft
+    // A tap in the empty editor would start the keyboard and lose input when the read finishes.
+    if (Platform.isMobile)
+      this.contentEl.inert = !d
     const busy = Boolean(d?.busy)
     if (this.saveEl.hasClass('koala-loading') !== busy) {
       this.saveEl.toggleClass('koala-loading', busy)
