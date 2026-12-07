@@ -16,7 +16,7 @@ Obsidian 插件和命令行共用 `/api/sync`。从 0.1.x 升级时，先部署�
 
 ## 写作
 
-iPhone 上点目录行末的「更多操作」可以重命名、移动或删除 Markdown 文章。打开文章后，点保存图标或在文章菜单中点「保存到博客」。
+在 iPhone 上打开文章不会自动唤起键盘。在编辑模式下，等正文载入后轻点正文即可输入。点目录行末的「更多操作」可以重命名、移动或删除 Markdown 文章。打开文章后，点保存图标或在文章菜单中点「保存到博客」。
 
 - **打开** 单击已打开的文章会定位到对应标签。打开其他文章时，当前博客标签如果只浏览过就会重用；编辑过（包括已保存）、已固定或正在提交的博客标签会保留。本地 Vault 标签也会保留。右键可在新标签页、新标签组或独立窗口中打开；同一篇文章的多个编辑器共用一份草稿。
 - **视图** 初次打开遵循 Vault 的默认阅读或编辑视图及编辑模式。用标签上的视图按钮、菜单或 Obsidian 的切换命令在阅读、实时预览和源码之间切换。切换保留草稿。实时预览使用 Obsidian 自带的标题、引用、列表、代码、提示框和表格排版。
@@ -40,4 +40,4 @@ Svelte 文件在目录中显示为灰色，可在 Koalablog 网页编辑器中�
 
 ## 验证实时预览
 
-安装桌面版 Obsidian 后，在仓库根目录执行 `pnpm --filter obsidian-koalablog build` 和 `pnpm --filter obsidian-koalablog test:layout`。测试会新开临时 Vault，用同一份 Markdown 比较原生笔记和博客文章的文字位置与尺寸。macOS 默认使用「应用程序」中的 Obsidian，其他安装位置可通过 `OBSIDIAN_BINARY` 指定。将 `KOALA_TEST_THEME` 设为已安装的主题目录，可以复测该主题。
+安装桌面版 Obsidian 后，在仓库根目录执行 `pnpm --filter obsidian-koalablog build` 和 `pnpm --filter obsidian-koalablog test:layout`。测试会新开临时 Vault，用同一份 Markdown 比较原生笔记和博客文章的文字位置与尺寸。随后在 Obsidian 的手机模拟模式下检查延迟加载、键盘收起后的可用高度，以及编辑和阅读时的滚动。macOS 默认使用「应用程序」中的 Obsidian，其他安装位置可通过 `OBSIDIAN_BINARY` 指定。将 `KOALA_TEST_THEME` 设为已安装的主题目录，可以复测该主题。

@@ -50,6 +50,22 @@
   color: var(--text-on-accent);
   background: var(--interactive-accent);
 }
+/* The host reserves keyboard space on the app. As in Markdown tabs, only the inner view scrolls. */
+.is-mobile .workspace-leaf-content[data-type="koalablog-file"] > .view-content {
+  --view-top-spacing: 0px;
+  padding: 0;
+  overflow: hidden;
+  mask-image: var(--view-top-fade-mask);
+}
+.is-phone .koala-reading {
+  width: 100%;
+  padding-top: var(--view-top-spacing-markdown);
+}
+/* Native reading mode lets the last line scroll up to the middle of the view. */
+.is-phone .koala-reading-container::after {
+  content: "";
+  flex: 0 0 50%;
+}
 .koala-reading-container { overflow-y: auto; }
 .koala-reading-container > .markdown-preview-view { display: none; }
 .koala-reading { max-width: var(--file-line-width); margin: 0 auto; padding: var(--file-margins); user-select: text; }

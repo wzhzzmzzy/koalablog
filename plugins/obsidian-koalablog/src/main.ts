@@ -161,9 +161,8 @@ export default class Koalablog extends Plugin {
       if (!existing)
         await leaf.setViewState({ type: NOTE, active: true, state: { siteId, remoteId: id } })
       await workspace.revealLeaf(leaf)
+      // Let Obsidian focus the tab without forcing the mobile keyboard open.
       workspace.setActiveLeaf(leaf, { focus: true })
-      if (leaf.view instanceof RemoteNote && leaf.view.getMode() === 'source')
-        leaf.view.editor?.focus()
       return leaf
     }
     if (destination)
