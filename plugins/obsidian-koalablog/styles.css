@@ -6,6 +6,8 @@
   overflow: hidden;
 }
 .koala-tree .nav-files-container { min-height: 0; }
+/* The mobile menu button shifts baseline-aligned labels below the leading icon. */
+.is-mobile .koala-tree .tree-item-self { align-items: center; }
 .koala-tree .nav-action-button { box-shadow: none; background: transparent; }
 .koala-tree .nav-folder-children[hidden] { display: none; }
 .koala-tree .koala-tree-progress {

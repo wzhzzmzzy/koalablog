@@ -8,7 +8,7 @@ const path = require('node:path')
 const process = require('node:process')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium, expect } = require('@playwright/test')
-const { checkMobileLayout } = require('./mobile-layout.cjs')
+const { checkMobileLayout, checkMobileTree } = require('./mobile-layout.cjs')
 
 // Markers are visible text. Compare their actual glyph boxes, including the lines
 // immediately before and after each construct, in two equally wide active tabs.
@@ -218,7 +218,8 @@ async function main() {
       console.error(JSON.stringify(failures.slice(0, 20), null, 1))
     await checkResources(page)
     await checkMobileLayout(page)
-    process.stdout.write('Verified mobile focus, keyboard insets and scrolling in Obsidian mobile emulation\n')
+    await checkMobileTree(page)
+    process.stdout.write('Verified focus, keyboard insets, scrolling and tree alignment in Obsidian mobile emulation\n')
     assert.deepEqual(errors, [])
     assert.equal(failures.length, 0, 'native layout differences')
     process.stdout.write(`Matched native text positions and dimensions for ${Object.keys(cases).join(', ')}\n`)

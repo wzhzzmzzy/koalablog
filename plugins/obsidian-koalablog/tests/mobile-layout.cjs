@@ -87,4 +87,37 @@ async function checkMobileLayout(page) {
   }
 }
 
-module.exports = { checkMobileLayout }
+async function checkMobileTree(page) {
+  await page.evaluate(async () => {
+    const plugin = window.app.plugins.plugins.koalablog
+    plugin.site.listDirectory = async (_, prefix) => ({
+      entries: prefix === '/'
+        ? [{ kind: 'directory', path: '/博客文章/' }]
+        : [
+            { kind: 'directory', path: '/博客文章/Archive/' },
+            { kind: 'file', path: '/博客文章/随手记', id: 301, renderer: 'markdown' },
+            { kind: 'file', path: '/博客文章/交互演示', id: 302, renderer: 'svelte' },
+          ],
+    })
+    await plugin.showTree()
+  })
+  const rows = page.locator('.koala-tree [role=treeitem]')
+  await rows.first().click()
+  await expect(rows).toHaveCount(4)
+  await expect(rows.locator('.koala-entry-menu')).toHaveCount(4)
+  await expect(rows.locator('.tree-item-icon svg')).toHaveCount(3)
+  await expect(rows.locator('.tree-item-inner')).toHaveCount(4)
+  const offsets = await rows.evaluateAll(rows => rows.map((row) => {
+    const center = (el) => {
+      const box = el.getBoundingClientRect()
+      return box.top + box.height / 2
+    }
+    const items = row.querySelectorAll('.tree-item-icon svg, .tree-item-inner, .koala-entry-menu svg')
+    return [...items].map(item => Math.abs(center(item) - center(row)))
+  }))
+  assert.ok(offsets.flat().every(offset => offset < 1), `Mobile tree alignment: ${JSON.stringify(offsets)}`)
+  await rows.filter({ hasText: '随手记' }).locator('.koala-entry-menu').click()
+  await expect(page.getByText('移动到目录', { exact: true })).toBeVisible()
+}
+
+module.exports = { checkMobileLayout, checkMobileTree }

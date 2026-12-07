@@ -346,7 +346,7 @@ class FileTree extends ItemView {
       }
     }
     const siteId = this.siteId
-    row.draggable = Platform.isDesktopApp
+    row.draggable = Platform.isDesktop
     row.ondragstart = (event) => {
       if (row.querySelector('[contenteditable=true], [contenteditable=plaintext-only]'))
         return event.preventDefault()
@@ -435,20 +435,20 @@ class FileTree extends ItemView {
       else {
         add('打开', 'file', () => open())
         add('在新标签页中打开', 'file-plus', () => open('tab'))
-        if (Platform.isDesktopApp)
+        if (Platform.isDesktop) {
           add('在新标签组中打开', 'separator-vertical', () => open('split'))
-        if (Platform.isDesktopApp)
           add('在新窗口中打开', 'external-link', () => open('window'))
+        }
         menu.addSeparator()
         add('重命名', 'pencil', () => this.renameInTree(row, entry))
         add('删除', 'trash-2', () => this.confirmTrash(siteId, { ...entry }))
       }
-      if (!Platform.isDesktopApp)
+      if (Platform.isMobile)
         add('移动到目录', 'folder-input', () => this.chooseDestination(siteId, { ...entry }))
       menu.showAtMouseEvent(event)
     }
     row.oncontextmenu = showMenu
-    if (!Platform.isDesktopApp) {
+    if (Platform.isMobile) {
       const more = row.createEl('button', { cls: 'clickable-icon koala-entry-menu', attr: { 'aria-label': '更多操作' } })
       setIcon(more, 'ellipsis')
       more.onclick = showMenu
