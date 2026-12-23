@@ -1,0 +1,4 @@
+interface:
+  display_name: Koalablog Online
+  short_description: Search and edit individual Files in an online Koalablog Vault
+  default_prompt: Use $koalablog-online to find and read notes about a topic in my online Koalablog Vault.
