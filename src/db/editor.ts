@@ -1,7 +1,7 @@
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core'
 import type { FileRecord } from './types'
 import type { AbsolutePathPrefix } from '@/lib/files/types'
-import { and, asc, count, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { connectDB } from '@/db'
 import { parseAbsoluteFilePath, parseAbsolutePathPrefix } from '@/lib/files/path'
 import { FileInputError, readOwnedFile } from './markdown'
@@ -89,6 +89,33 @@ export async function readFileDirectoryPage(env: Env, userId: number, input: str
     ? { kind: 'directory' as const, path: child }
     : { kind: 'file' as const, ...file, private: Boolean(file.private) })
   return { entries, nextCursor: rows.length > limit ? entries[entries.length - 1].path : null }
+}
+
+/** Search saved Source in SQLite/D1. Only bounded excerpts cross the database boundary. */
+export async function searchOwnedFiles(env: Env, userId: number, query: string, input: string, cursor: string, limit: number) {
+  const { prefix, withinPrefix } = ownedDirectory(input, userId)
+  if (cursor && (!cursor.startsWith(prefix) || !parseAbsoluteFilePath(cursor).ok))
+    throw new FileInputError('invalid_path', 'Invalid search cursor')
+
+  // instr treats %, _ and quotes literally. SQLite counts characters for both instr and substr.
+  const position = sql<number>`instr(lower(${markdown.content}), lower(${query}))`
+  const database: EditorDatabase = connectDB(env)
+  const rows = await database.select({
+    id: markdown.id,
+    path: markdown.path,
+    renderer: markdown.renderer,
+    private: markdown.private,
+    revision: markdown.revision,
+    snippet: sql<string | null>`CASE WHEN ${position} > 0
+      THEN substr(${markdown.content}, max(1, ${position} - 60), length(${query}) + 120) END`,
+  }).from(markdown).where(and(
+    withinPrefix,
+    gt(markdown.path, cursor),
+    or(sql`instr(lower(${markdown.path}), lower(${query})) > 0`, sql`${position} > 0`),
+  )).orderBy(asc(markdown.path)).limit(limit + 1)
+
+  const matches = rows.slice(0, limit)
+  return { matches, nextCursor: rows.length > limit ? matches[limit - 1].path : null }
 }
 
 export async function readEditorCounts(env: Env, userId: number): Promise<EditorFileCounts> {

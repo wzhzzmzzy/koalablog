@@ -25,7 +25,7 @@ const config = {
     font: {},
     auth: {},
     oss: { operateLimit: 1000, readLimit: 1000 },
-    _runtime: { ready: true },
+    _runtime: { ready: true, siteId: 'koala-e2e' },
   },
 }
 

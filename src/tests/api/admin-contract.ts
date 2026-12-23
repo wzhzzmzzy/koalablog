@@ -11,6 +11,7 @@ import { PUT as upload } from '@/pages/api/sync/attachments/[...path]'
 import { PATCH as moveDirectory } from '@/pages/api/sync/directory'
 import { GET as open, PATCH, PUT } from '@/pages/api/sync/files/[id]'
 import { GET as list, POST } from '@/pages/api/sync/files/index'
+import { POST as search } from '@/pages/api/sync/search'
 import { GET as site } from '@/pages/api/sync/site'
 
 export function adminContract(env: Env) {
@@ -35,7 +36,7 @@ export function adminContract(env: Env) {
     } as unknown as Parameters<APIRoute>[0]
     return Promise.resolve(route(ctx)).then(async (response) => {
       expect(response.headers.get('Cache-Control')).toBe('private, no-store')
-      return { status: response.status, data: await response.json() as { file: { id: number, path: string }, entries: { path: string }[], nextCursor: string } }
+      return { status: response.status, data: await response.json() as { file: { id: number, path: string }, entries: { path: string }[], matches: { path: string, snippet: string | null }[], nextCursor: string } }
     })
   }
 
@@ -88,9 +89,41 @@ export function adminContract(env: Env) {
       expect((await call(open, 'GET', { id: 4 })).status).toBe(404)
     })
 
+    it('searches private Source and paths literally without returning bodies, trash or other Owners', async () => {
+      const query = '架构💡100%_\'SQL'
+      const content = `${'前'.repeat(400)}${query}${'后'.repeat(400)}`
+      for (const path of ['/旅行/甲', '/旅行中/甲', '/旅行/回收'])
+        await saveFile(env, { id: 0, userId: 7, path, content, renderer: 'markdown', baseRevision: 0, private: true })
+      await connectDB(env).update(markdown).set({ deletedAt: new Date() }).where(eq(markdown.path, '/旅行/回收'))
+      const result = await call(search, 'POST', { body: { query: query.toLowerCase(), prefix: '/旅行' } })
+      expect(result.status).toBe(200)
+      expect(result.data.matches).toMatchObject([{ path: '/旅行/甲', private: true, revision: 1, snippet: expect.stringContaining(query) }])
+      expect(result.data.matches[0]).not.toHaveProperty('content')
+      expect(result.data.matches[0].snippet?.length).toBeLessThan(150)
+      const paths = await call(search, 'POST', { body: { query: '北京' } })
+      expect(paths.data.matches).toMatchObject([{ path: '/旅行/北京', snippet: null }])
+      const first = await call(search, 'POST', { body: { query: 'ORIGINAL', limit: 2 } })
+      expect(first.data.matches.map(m => m.path)).toEqual(['/home', '/旅行/上海'])
+      const second = await call(search, 'POST', { body: { query: 'ORIGINAL', limit: 2, cursor: first.data.nextCursor } })
+      expect(second.data.matches.map(m => m.path)).toEqual(['/旅行/北京'])
+      expect(second.data.nextCursor).toBeNull()
+      expect((await call(search, 'POST', { body: { query: '%' } })).data.matches).toHaveLength(2)
+    })
+
+    it('checks site, device credentials and search bounds before returning results', async () => {
+      const body = { query: 'original' }
+      expect((await call(search, 'POST', { body, token: null })).status).toBe(401)
+      expect((await call(search, 'POST', { body, token: 'member' })).status).toBe(403)
+      expect((await call(search, 'POST', { body, site: null })).status).toBe(409)
+      expect((await call(search, 'POST', { body, site: 'other' })).status).toBe(409)
+      for (const invalid of [null, { query: ' ' }, { query: 'a'.repeat(257) }, { ...body, limit: 0 }, { ...body, limit: 101 }, { ...body, prefix: '/../' }, { ...body, prefix: '/旅行/', cursor: '/home' }]) {
+        expect((await call(search, 'POST', { body: invalid })).status).toBe(400)
+      }
+    })
+
     it('pages folders before files, including a file with the same name as a folder', async () => {
       for (const path of ['/home/note', '/旅行'])
-        await saveFile(env, { id: 0, userId: 7, path, content: '', renderer: 'markdown', baseRevision: 0 })
+        await saveFile(env, { id: 0, userId: 7, path, content: '', renderer: 'markdown', baseRevision: 0, private: false })
       const paths = []
       let cursor = ''
       do {

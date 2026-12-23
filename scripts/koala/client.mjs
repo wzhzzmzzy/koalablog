@@ -28,6 +28,8 @@ export class KoalaSyncClient {
   async request(path, options = {}) {
     const headers = new Headers(options.headers)
     headers.set('Authorization', `Bearer ${this.token}`)
+    if (this.siteId)
+      headers.set('X-Koala-Site-Id', this.siteId)
     const response = await this.fetch(`${this.baseUrl}${path}`, { ...options, headers })
     if (!response.ok) {
       let message = `${response.status} ${response.statusText}`.trim()
@@ -45,6 +47,38 @@ export class KoalaSyncClient {
     return (await this.request(path, options)).json()
   }
 
+  async bindSite(expectedSiteId) {
+    const site = await this.json('/api/sync/site')
+    if (site.protocolVersion !== 1 || typeof site.siteId !== 'string' || !site.siteId
+      || !Array.isArray(site.capabilities) || !['files', 'site-bound-writes'].every(cap => site.capabilities.includes(cap))) {
+      throw new Error('Unsupported Koalablog site protocol')
+    }
+    if (expectedSiteId && expectedSiteId !== site.siteId)
+      throw new SyncClientError('site_mismatch', 409)
+    this.siteId = site.siteId
+    return site
+  }
+
+  send(path, method, input) {
+    return this.json(path, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+  }
+
+  listFiles(params) {
+    return this.json(`/api/sync/files?${new URLSearchParams(params)}`)
+  }
+
+  search(input) {
+    return this.send('/api/sync/search', 'POST', input)
+  }
+
+  renameFile(id, input) {
+    return this.send(`/api/sync/files/${id}`, 'PATCH', input)
+  }
+
   manifest() {
     return this.json('/api/sync/manifest')
   }
@@ -53,28 +87,22 @@ export class KoalaSyncClient {
     return (await this.json(`/api/sync/files/${id}`)).file
   }
 
+  saveFile(id, input) {
+    return id === null
+      ? this.send('/api/sync/files', 'POST', input)
+      : this.send(`/api/sync/files/${id}`, 'PUT', input)
+  }
+
   async createFile(input) {
-    return (await this.json('/api/sync/files', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-    })).file
+    return (await this.saveFile(null, input)).file
   }
 
   async updateFile(id, input) {
-    return (await this.json(`/api/sync/files/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-    })).file
+    return (await this.saveFile(id, input)).file
   }
 
   deleteFile(id, baseRevision) {
-    return this.json(`/api/sync/files/${id}`, {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ baseRevision }),
-    })
+    return this.send(`/api/sync/files/${id}`, 'DELETE', { baseRevision })
   }
 
   async getAttachment(path) {

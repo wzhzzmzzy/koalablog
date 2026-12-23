@@ -225,7 +225,7 @@ The Local Workspace pass within a Sync Cycle that traverses the workspace once a
 _Avoid_: File watcher, repeated full-content scan, background indexing
 
 **Instant Search**:
-A direct, non-persistent literal search over File Source available in the current client surface. In Editor it searches active Files as modified by Edit Buffers while excluding leading Markdown frontmatter from Source matches; in a Local Workspace it searches disk Source, and Attachment binary content is never extracted.
+A direct, non-persistent literal search over File Source available in the current client surface. In Editor it searches active Files as modified by Edit Buffers while excluding leading Markdown frontmatter from Source matches; in a Local Workspace it searches disk Source. Online CLI search matches the Owner’s active File Paths and saved Source on the server and returns paginated excerpts. Attachment binary content is never extracted.
 _Avoid_: Full-text search, vector search, embedding index, knowledge graph
 
 **AI Workspace Maintenance**:
