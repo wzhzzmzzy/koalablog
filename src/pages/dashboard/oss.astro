@@ -4,6 +4,8 @@ import OSSDelete from '@/components/io/oss-delete.svelte'
 import OSSUpload from '@/components/io/oss-upload.svelte'
 import { incrementToday } from '@/db/ossAccess'
 import DashboardShell from '@/layouts/dashboard-shell.astro'
+import { publicObjectKey } from '@/lib/oss/public-key'
+import { attachmentPath, syncAttachmentPrefix } from '@/lib/sync/api'
 
 if (Astro.locals.session?.role !== 'admin')
   return Astro.redirect('/dashboard')
@@ -12,8 +14,39 @@ let errorMessage = ''
 
 interface ObjectRecord {
   key: string
-  link: string
+  link: string | null
   size: string
+}
+
+const userId = Astro.locals.session.userId
+const ownerPrefix = userId === null ? null : syncAttachmentPrefix(userId)
+
+function objectUrl(path: string) {
+  // Astro uses decodeURI for route params. A literal "+" and a stored "%2B"
+  // are distinct keys. Never link to a different object after URL parsing.
+  if (/[?#\\]/.test(path))
+    return null
+  const url = encodeURI(path).replace(/%25([\da-f]{2})/gi, '%$1')
+  // Astro rejects paths that still contain escapes after decoding.
+  if (url !== path && /%[\da-f]{2}/i.test(path))
+    return null
+  try {
+    return decodeURI(url) === path ? url : null
+  }
+  catch {
+    return null
+  }
+}
+
+function downloadLink(key: string) {
+  if (ownerPrefix && key.startsWith(ownerPrefix)) {
+    const path = attachmentPath(key.slice(ownerPrefix.length))
+    return path ? objectUrl(`/api/sync/attachments/${path}`) : null
+  }
+
+  // Listing the bucket also returns internal objects and other Owners' Attachments.
+  const link = key.replace('/', '_')
+  return publicObjectKey(link) === key ? objectUrl(`/api/oss/${link}`) : null
 }
 
 const records: ObjectRecord[] = []
@@ -31,8 +64,6 @@ else {
     errorMessage = e?.message
   })
   ossList?.objects.forEach((obj) => {
-    const [source, ...fileName] = obj.key.split('/')
-    const link = `/api/oss/${source}_${fileName.join('/')}`
     let size = `${obj.size}B`
     if (obj.size > 1000) {
       size = `${(obj.size / 1000).toFixed(2)}KB`
@@ -42,7 +73,7 @@ else {
     }
     records.push({
       key: obj.key,
-      link,
+      link: downloadLink(obj.key),
       size,
     })
   })
@@ -82,10 +113,12 @@ else {
           <ul class="m-0 list-none divide-y divide-border p-0">
             {records.map(record => (
               <li class="grid gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_5rem_auto] sm:items-center sm:px-5">
-                <a class="min-w-0 truncate font-mono text-sm text-foreground underline-offset-4 hover:text-primary hover:underline" href={record.link} target="_blank" rel="noreferrer" title={record.key}>{record.key}</a>
+                {record.link
+                  ? <a class="min-w-0 truncate font-mono text-sm text-foreground underline-offset-4 hover:text-primary hover:underline" href={record.link} target="_blank" rel="noreferrer" title={record.key}>{record.key}</a>
+                  : <span class="min-w-0 truncate font-mono text-sm text-muted-foreground" title={record.key}>{record.key}</span>}
                 <span class="text-xs text-muted-foreground sm:text-right">{record.size}</span>
                 <div class="flex items-center gap-1 sm:justify-end">
-                  <Copy client:load text="file link" content={record.link} />
+                  {record.link && <Copy client:load text="file link" content={record.link} />}
                   <OSSDelete client:load key={record.key} />
                 </div>
               </li>
